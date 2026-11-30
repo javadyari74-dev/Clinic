@@ -77,7 +77,8 @@ async function appointment(patientId: number, scheduledAtMs: number, status = "s
   const [s] = await dbm.db.insert(dbm.servicesTable).values({ name: "بوتاکس", price: 1 }).returning();
   const [a] = await dbm.db
     .insert(dbm.appointmentsTable)
-    .values({ patientId, serviceId: s.id, scheduledAt: scheduledAtMs, status })
+    // ثبت نوبت یک هفته پیش از زمانش، تا نتیجه به تاریخ واقعی امروز وابسته نباشد
+    .values({ patientId, serviceId: s.id, scheduledAt: scheduledAtMs, status, createdAt: Math.floor((scheduledAtMs - 7 * DAY) / 1000) })
     .returning();
   return a;
 }
