@@ -84,6 +84,8 @@ export const routeAccessRules: Rule[] = [
   { pattern: "/activity/log", check: requireAdmin },
   { pattern: "/activity", check: any("dashboard") },
 
+  // گزارش مالی روزانه (درآمد و سود) به شمارهٔ مدیر: تنظیم و ارسالش فقط برای مدیر
+  { pattern: "/sms/owner-report", check: requireAdmin },
   { pattern: "/sms", check: any("sms") },
   { pattern: "/laser", check: any("laser") },
   { pattern: "/loyalty", check: any("loyalty") },

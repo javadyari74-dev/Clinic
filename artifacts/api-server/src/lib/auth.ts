@@ -96,6 +96,13 @@ function withAuth(
   else requireAuth(req, res, check);
 }
 
+/** کاربر فعال با نقش مدیر است؟ (از پایگاه داده، مثل requireAdmin) */
+export async function isAdminUser(id: number | undefined): Promise<boolean> {
+  if (id === undefined) return false;
+  const user = await loadActiveUser(id);
+  return user?.role === "admin";
+}
+
 export function requireAdmin(req: Request, res: Response, next: NextFunction): void {
   withAuth(req, res, next, (u) => u.role === "admin", "فقط مدیران دسترسی دارند");
 }

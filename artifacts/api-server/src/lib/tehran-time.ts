@@ -9,7 +9,7 @@ import { gregorianToJalali } from "./shamsi";
 
 export const TEHRAN_OFFSET_MS = 210 * 60 * 1000;
 
-const SHAMSI_MONTHS = [
+export const SHAMSI_MONTHS = [
   "فروردین", "اردیبهشت", "خرداد", "تیر", "مرداد", "شهریور",
   "مهر", "آبان", "آذر", "دی", "بهمن", "اسفند",
 ];

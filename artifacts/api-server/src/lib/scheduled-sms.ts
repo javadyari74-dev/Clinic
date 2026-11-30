@@ -12,6 +12,7 @@ import { logger } from "./logger";
 import { gregorianToJalali } from "./shamsi";
 import { shamsiDateText, tehranDayStart, tehranInstant, tehranParts, tehranShamsi, timeText, toMs } from "./tehran-time";
 import { getTodaysBirthdayBonus } from "./loyalty";
+import { runOwnerReport } from "./owner-report";
 import {
   getSmsSettings,
   getSmsTemplates,
@@ -366,11 +367,12 @@ export interface ScheduledSmsResult {
   appointmentReminders: number;
   followupReminders: number;
   birthdays: number;
+  ownerReport: number;
 }
 
 /** یک دور بررسی و ارسال. هرگز خطا پرتاب نمی‌کند. */
 export async function runScheduledSms(nowMs = Date.now()): Promise<ScheduledSmsResult> {
-  const result: ScheduledSmsResult = { appointmentReminders: 0, followupReminders: 0, birthdays: 0 };
+  const result: ScheduledSmsResult = { appointmentReminders: 0, followupReminders: 0, birthdays: 0, ownerReport: 0 };
   try {
     const settings = await getSmsSettings();
     // بدون تنظیمات پنل، هر دور فقط ردیف «ناموفق» می‌ساخت؛ کاری نمی‌کنیم
@@ -378,6 +380,8 @@ export async function runScheduledSms(nowMs = Date.now()): Promise<ScheduledSmsR
     if (settings.enabledAppointmentReminder) result.appointmentReminders = await sendAppointmentReminders(settings, nowMs);
     if (settings.enabledFollowupReminder) result.followupReminders = await sendFollowupReminders(settings, nowMs);
     if (settings.enabledBirthdayAuto) result.birthdays = await sendBirthdayGreetings(settings, nowMs);
+    // گزارش مالی روزانهٔ مدیر (روشن/خاموش و ساعتش در تنظیمات جدای خودش)
+    result.ownerReport = await runOwnerReport(settings, nowMs);
   } catch (err) {
     logger.warn({ err }, "scheduled SMS run failed");
   }

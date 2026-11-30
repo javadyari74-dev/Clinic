@@ -41,9 +41,11 @@ import { toastApiError } from "@/lib/api-error";
 import {
   MessageSquare, PlugZap, FileText, Send, History, Zap,
   CheckCircle2, XCircle, RotateCcw, Cake, Plus, Trash2,
-  BookmarkPlus, Pencil, Check, X, Award,
+  BookmarkPlus, Pencil, Check, X, Award, ChartNoAxesCombined,
 } from "lucide-react";
 import { LOYALTY_TIER_KEYS, LOYALTY_TIER_META, type LoyaltyTierKey } from "@/components/loyalty-tier-badge";
+import { OwnerReportTab } from "@/components/owner-report-tab";
+import { useAuth } from "@/hooks/use-auth";
 
 // ─── Settings tab ──────────────────────────────────────────────────────────────
 
@@ -1315,6 +1317,7 @@ const EVENT_TYPE_LABELS: Record<string, string> = {
   loyalty_expiry: "انقضای امتیاز",
   loyalty_referral: "معرفی دوست",
   loyalty_bulk: "گروهی باشگاه",
+  owner_report: "گزارش مدیر",
 };
 
 function LogsTab() {
@@ -1420,6 +1423,9 @@ function LogsTab() {
 // ─── Main page ───────────────────────────────────────────────────────────────
 
 export default function Sms() {
+  // گزارش مالی روزانه (درآمد و سود) فقط برای مدیر
+  const { user } = useAuth();
+  const isAdmin = user?.role === "admin";
   return (
     <div className="space-y-6">
       <PageHeader
@@ -1446,6 +1452,12 @@ export default function Sms() {
             <History className="size-4" />
             تاریخچه
           </TabsTrigger>
+          {isAdmin && (
+            <TabsTrigger value="owner-report" data-testid="tab-owner-report">
+              <ChartNoAxesCombined className="size-4" />
+              گزارش روزانه
+            </TabsTrigger>
+          )}
         </TabsList>
         <TabsContent value="settings" className="mt-6">
           <SettingsTab />
@@ -1459,6 +1471,11 @@ export default function Sms() {
         <TabsContent value="logs" className="mt-6">
           <LogsTab />
         </TabsContent>
+        {isAdmin && (
+          <TabsContent value="owner-report" className="mt-6">
+            <OwnerReportTab />
+          </TabsContent>
+        )}
       </Tabs>
     </div>
   );

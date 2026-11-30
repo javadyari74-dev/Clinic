@@ -64,6 +64,9 @@ import type {
   ManualSmsResult,
   NotifyResult,
   NotifyWaitingInput,
+  OwnerReportSendResult,
+  OwnerReportSettings,
+  OwnerReportSettingsInput,
   Patient,
   PatientAccountTransaction,
   PatientAccountTransactionInput,
@@ -4838,6 +4841,206 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getUpdateSmsSettingsMutationOptions(options));
+    }
+
+export const getGetOwnerReportSettingsUrl = () => {
+
+
+
+
+  return `/api/sms/owner-report`
+}
+
+export const getOwnerReportSettings = async ( options?: RequestInit): Promise<OwnerReportSettings> => {
+
+  return customFetch<OwnerReportSettings>(getGetOwnerReportSettingsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetOwnerReportSettingsQueryKey = () => {
+    return [
+    `/api/sms/owner-report`
+    ] as const;
+    }
+
+
+export const getGetOwnerReportSettingsQueryOptions = <TData = Awaited<ReturnType<typeof getOwnerReportSettings>>, TError = ErrorType<unknown>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getOwnerReportSettings>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetOwnerReportSettingsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getOwnerReportSettings>>> = ({ signal }) => getOwnerReportSettings({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getOwnerReportSettings>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetOwnerReportSettingsQueryResult = NonNullable<Awaited<ReturnType<typeof getOwnerReportSettings>>>
+export type GetOwnerReportSettingsQueryError = ErrorType<unknown>
+
+
+
+export function useGetOwnerReportSettings<TData = Awaited<ReturnType<typeof getOwnerReportSettings>>, TError = ErrorType<unknown>>(
+  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getOwnerReportSettings>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetOwnerReportSettingsQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+
+
+export const getUpdateOwnerReportSettingsUrl = () => {
+
+
+
+
+  return `/api/sms/owner-report`
+}
+
+export const updateOwnerReportSettings = async (ownerReportSettingsInput: OwnerReportSettingsInput, options?: RequestInit): Promise<OwnerReportSettings> => {
+
+  return customFetch<OwnerReportSettings>(getUpdateOwnerReportSettingsUrl(),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(
+      ownerReportSettingsInput,)
+  }
+);}
+
+
+
+
+export const getUpdateOwnerReportSettingsMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateOwnerReportSettings>>, TError,{data: BodyType<OwnerReportSettingsInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateOwnerReportSettings>>, TError,{data: BodyType<OwnerReportSettingsInput>}, TContext> => {
+
+const mutationKey = ['updateOwnerReportSettings'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateOwnerReportSettings>>, {data: BodyType<OwnerReportSettingsInput>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  updateOwnerReportSettings(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateOwnerReportSettingsMutationResult = NonNullable<Awaited<ReturnType<typeof updateOwnerReportSettings>>>
+    export type UpdateOwnerReportSettingsMutationBody = BodyType<OwnerReportSettingsInput>
+    export type UpdateOwnerReportSettingsMutationError = ErrorType<unknown>
+
+    export const useUpdateOwnerReportSettings = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateOwnerReportSettings>>, TError,{data: BodyType<OwnerReportSettingsInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof updateOwnerReportSettings>>,
+        TError,
+        {data: BodyType<OwnerReportSettingsInput>},
+        TContext
+      > => {
+      return useMutation(getUpdateOwnerReportSettingsMutationOptions(options));
+    }
+
+export const getSendOwnerReportNowUrl = () => {
+
+
+
+
+  return `/api/sms/owner-report/send-now`
+}
+
+export const sendOwnerReportNow = async ( options?: RequestInit): Promise<OwnerReportSendResult> => {
+
+  return customFetch<OwnerReportSendResult>(getSendOwnerReportNowUrl(),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+export const getSendOwnerReportNowMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof sendOwnerReportNow>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof sendOwnerReportNow>>, TError,void, TContext> => {
+
+const mutationKey = ['sendOwnerReportNow'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof sendOwnerReportNow>>, void> = () => {
+
+
+          return  sendOwnerReportNow(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SendOwnerReportNowMutationResult = NonNullable<Awaited<ReturnType<typeof sendOwnerReportNow>>>
+
+    export type SendOwnerReportNowMutationError = ErrorType<unknown>
+
+    export const useSendOwnerReportNow = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof sendOwnerReportNow>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof sendOwnerReportNow>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getSendOwnerReportNowMutationOptions(options));
     }
 
 export const getGetSmsTemplatesUrl = () => {

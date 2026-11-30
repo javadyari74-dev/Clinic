@@ -798,6 +798,32 @@ export interface ReportsSummary {
   lowStockItems: InventoryItem[];
 }
 
+export interface OwnerReportSettings {
+  enabled: boolean;
+  phone: string;
+  hour: number;
+  template: string;
+  defaultTemplate: string;
+  bodyId: string;
+  preview: string;
+  /** @nullable */
+  lastSentAt: number | null;
+}
+
+export interface OwnerReportSettingsInput {
+  enabled?: boolean;
+  phone?: string;
+  hour?: number;
+  template?: string;
+  bodyId?: string;
+}
+
+export interface OwnerReportSendResult {
+  ok: boolean;
+  error?: string;
+  message: string;
+}
+
 export type SmsSettingsSendMode = typeof SmsSettingsSendMode[keyof typeof SmsSettingsSendMode];
 
 

@@ -408,7 +408,8 @@ export interface SendSmsInput {
   eventType:
     | "appointment" | "payment" | "commission" | "birthday" | "manual" | "waiting_list" | "survey" | "recipient_welcome"
     | "appointment_reminder" | "followup_reminder"
-    | "loyalty_welcome" | "loyalty_tier_up" | "loyalty_expiry" | "loyalty_referral" | "loyalty_bulk";
+    | "loyalty_welcome" | "loyalty_tier_up" | "loyalty_expiry" | "loyalty_referral" | "loyalty_bulk"
+    | "owner_report";
   recipientName?: string | null;
   patientId?: number | null;
   // در حالت خدماتی: به‌جای متن آزاد، با کد پترن و متغیرها ارسال می‌شود.

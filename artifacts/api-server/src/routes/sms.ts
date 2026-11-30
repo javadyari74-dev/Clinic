@@ -10,6 +10,7 @@ import {
   CreateSavedSmsPatternBody,
   UpdateSavedSmsPatternBody,
   ListSmsLogsQueryParams,
+  UpdateOwnerReportSettingsBody,
 } from "@workspace/api-zod";
 import { logActivity } from "../lib/activity";
 import { logger } from "../lib/logger";
@@ -34,6 +35,16 @@ import {
 } from "../lib/sms";
 import { getUpcomingBirthdays } from "../lib/birthdays";
 import { birthdaySmsKey, markScheduledSms, upcomingBirthdayShamsiYear } from "../lib/scheduled-sms";
+import {
+  OWNER_REPORT_KEYS,
+  OWNER_REPORT_DEFAULT_HOUR,
+  DEFAULT_OWNER_REPORT_TEMPLATE,
+  getOwnerReportSettings,
+  buildOwnerReportText,
+  sendOwnerReportNow,
+  lastOwnerReportSentAt,
+} from "../lib/owner-report";
+import { isAdminUser } from "../lib/auth";
 
 const router: IRouter = Router();
 
@@ -165,6 +176,86 @@ router.put("/sms/settings", async (req, res): Promise<void> => {
 
   const s = await getSmsSettings();
   res.json(settingsResponse(s));
+});
+
+// ── گزارش مالی روزانهٔ مدیر (فقط مدیر؛ قاعدهٔ دسترسی در routes/index.ts) ──────────
+
+async function ownerReportResponse() {
+  const s = await getOwnerReportSettings();
+  const { text } = await buildOwnerReportText(s, Date.now());
+  return {
+    enabled: s.enabled,
+    phone: s.phone,
+    hour: s.hour,
+    template: s.template,
+    defaultTemplate: DEFAULT_OWNER_REPORT_TEMPLATE,
+    bodyId: s.bodyId,
+    preview: text,
+    lastSentAt: await lastOwnerReportSentAt(),
+  };
+}
+
+router.get("/sms/owner-report", async (_req, res): Promise<void> => {
+  res.json(await ownerReportResponse());
+});
+
+router.put("/sms/owner-report", async (req, res): Promise<void> => {
+  const parsed = UpdateOwnerReportSettingsBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.message });
+    return;
+  }
+  const b = parsed.data;
+  const writes: Array<[string, string]> = [];
+  if (b.phone !== undefined) {
+    const raw = b.phone.trim();
+    const phone = raw === "" ? "" : normalizePhone(raw);
+    if (phone === null) {
+      res.status(400).json({ error: "شمارهٔ موبایل معتبر نیست (مثلاً ۰۹۱۲۱۲۳۴۵۶۷)" });
+      return;
+    }
+    writes.push([OWNER_REPORT_KEYS.phone, phone]);
+  }
+  if (b.bodyId !== undefined) {
+    const v = b.bodyId.trim();
+    if (v !== "" && !/^\d+$/.test(v)) {
+      res.status(400).json({ error: "کد پترن باید فقط شامل رقم باشد" });
+      return;
+    }
+    writes.push([OWNER_REPORT_KEYS.bodyId, v]);
+  }
+  if (b.enabled !== undefined) {
+    if (b.enabled) {
+      const current = await getOwnerReportSettings();
+      const phone = b.phone !== undefined ? writes.find(([k]) => k === OWNER_REPORT_KEYS.phone)?.[1] : current.phone;
+      if (!phone) {
+        res.status(400).json({ error: "برای روشن کردن گزارش روزانه، ابتدا شمارهٔ موبایل خود را وارد کنید" });
+        return;
+      }
+    }
+    writes.push([OWNER_REPORT_KEYS.enabled, String(b.enabled)]);
+  }
+  if (b.hour !== undefined) writes.push([OWNER_REPORT_KEYS.hour, String(clampHour(b.hour, OWNER_REPORT_DEFAULT_HOUR))]);
+  // قالب خالی یعنی «برگشت به متن پیش‌فرض»
+  if (b.template !== undefined) writes.push([OWNER_REPORT_KEYS.template, b.template.trim() === "" ? "" : b.template]);
+
+  if (writes.length > 0) {
+    const now = Math.floor(Date.now() / 1000);
+    await db.transaction(async (tx) => {
+      for (const [key, value] of writes) {
+        await tx.insert(appSettingsTable)
+          .values({ key, value, updatedAt: now })
+          .onConflictDoUpdate({ target: appSettingsTable.key, set: { value, updatedAt: now } });
+      }
+    });
+    await logActivity("update", "settings", 0, "تنظیمات گزارش پیامکی روزانهٔ مدیر به‌روزرسانی شد");
+  }
+  res.json(await ownerReportResponse());
+});
+
+router.post("/sms/owner-report/send-now", async (_req, res): Promise<void> => {
+  const result = await sendOwnerReportNow(await getSmsSettings());
+  res.json({ ok: result.ok, ...(result.error ? { error: result.error } : {}), message: result.text });
 });
 
 // ── قالب‌های پیامک ────────────────────────────────────────────────────────────
@@ -491,7 +582,13 @@ router.get("/sms/logs", async (req, res): Promise<void> => {
     db.select({ total: sql<number>`count(*)` }).from(smsLogTable),
   ]);
 
-  res.json({ data: rows, total });
+  // متن گزارش مالی مدیر (درآمد و سود) فقط برای مدیر نمایش داده می‌شود
+  const admin = await isAdminUser(req.jwtUser?.sub);
+  const data = admin
+    ? rows
+    : rows.map((r) => (r.eventType === "owner_report" ? { ...r, message: "گزارش مالی روزانهٔ مدیر (متن فقط برای مدیر قابل مشاهده است)" } : r));
+
+  res.json({ data, total });
 });
 
 export default router;

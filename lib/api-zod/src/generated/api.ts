@@ -1306,6 +1306,45 @@ export const UpdateSmsSettingsResponse = zod.object({
 })
 
 
+export const GetOwnerReportSettingsResponse = zod.object({
+  "enabled": zod.boolean(),
+  "phone": zod.string(),
+  "hour": zod.number(),
+  "template": zod.string(),
+  "defaultTemplate": zod.string(),
+  "bodyId": zod.string(),
+  "preview": zod.string(),
+  "lastSentAt": zod.number().nullable()
+})
+
+
+export const UpdateOwnerReportSettingsBody = zod.object({
+  "enabled": zod.boolean().optional(),
+  "phone": zod.string().optional(),
+  "hour": zod.number().optional(),
+  "template": zod.string().optional(),
+  "bodyId": zod.string().optional()
+})
+
+export const UpdateOwnerReportSettingsResponse = zod.object({
+  "enabled": zod.boolean(),
+  "phone": zod.string(),
+  "hour": zod.number(),
+  "template": zod.string(),
+  "defaultTemplate": zod.string(),
+  "bodyId": zod.string(),
+  "preview": zod.string(),
+  "lastSentAt": zod.number().nullable()
+})
+
+
+export const SendOwnerReportNowResponse = zod.object({
+  "ok": zod.boolean(),
+  "error": zod.string().optional(),
+  "message": zod.string()
+})
+
+
 export const GetSmsTemplatesResponse = zod.object({
   "appointment": zod.string(),
   "payment": zod.string(),

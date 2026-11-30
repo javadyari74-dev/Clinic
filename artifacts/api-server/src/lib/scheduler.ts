@@ -28,7 +28,7 @@ async function smsTick(): Promise<void> {
     }
     try {
       const r = await runScheduledSms();
-      if (r.appointmentReminders || r.followupReminders || r.birthdays) {
+      if (r.appointmentReminders || r.followupReminders || r.birthdays || r.ownerReport) {
         logger.info(r, "Scheduled SMS sent");
       }
     } catch (err) {

@@ -1227,6 +1227,46 @@ paths:
               schema:
                 $ref: "#/components/schemas/SmsSettings"
 
+  /sms/owner-report:
+    get:
+      operationId: getOwnerReportSettings
+      tags: [sms]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OwnerReportSettings"
+    put:
+      operationId: updateOwnerReportSettings
+      tags: [sms]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OwnerReportSettingsInput"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OwnerReportSettings"
+
+  /sms/owner-report/send-now:
+    post:
+      operationId: sendOwnerReportNow
+      tags: [sms]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OwnerReportSendResult"
+
   /sms/templates:
     get:
       operationId: getSmsTemplates
@@ -2472,6 +2512,38 @@ components:
             $ref: "#/components/schemas/InventoryItem"
 
     # ── SMS ───────────────────────────────────────────────────────────────────
+    OwnerReportSettings:
+      type: object
+      required: [enabled, phone, hour, template, defaultTemplate, bodyId, preview, lastSentAt]
+      properties:
+        enabled: { type: boolean }
+        phone: { type: string }
+        hour: { type: integer }
+        template: { type: string }
+        defaultTemplate: { type: string }
+        bodyId: { type: string }
+        # متن گزارش با اعداد همین لحظه
+        preview: { type: string }
+        # آخرین ارسال موفق خودکار (ثانیه)؛ null یعنی هنوز ارسال نشده
+        lastSentAt: { type: ["integer", "null"] }
+
+    OwnerReportSettingsInput:
+      type: object
+      properties:
+        enabled: { type: boolean }
+        phone: { type: string }
+        hour: { type: integer }
+        template: { type: string }
+        bodyId: { type: string }
+
+    OwnerReportSendResult:
+      type: object
+      required: [ok, message]
+      properties:
+        ok: { type: boolean }
+        error: { type: string }
+        message: { type: string }
+
     SmsSettings:
       type: object
       required: [username, from, hasPassword, enabledAppointment, enabledPayment, enabledCommission, enabledRecipientWelcome, enabledSurvey, surveyThrottleDays, enabledAppointmentReminder, enabledFollowupReminder, enabledBirthdayAuto, appointmentReminderHour, dailyAutoHour, sendMode, bodyIdAppointment, bodyIdPayment, bodyIdCommission, bodyIdBirthday, bodyIdSurvey, bodyIdRecipientWelcome, bodyIdAppointmentReminder, bodyIdFollowupReminder, enabledLoyaltyWelcome, enabledLoyaltyTierUp, enabledLoyaltyExpiry, enabledLoyaltyReferral, bodyIdLoyaltyWelcome, bodyIdLoyaltyTierUp, bodyIdLoyaltyExpiry, bodyIdLoyaltyReferral, bodyIdPaymentLoyalty, bodyIdLoyaltyNotify, bodyIdLoyaltyBalance]
