@@ -808,6 +808,11 @@ export interface OwnerReportSettings {
   preview: string;
   /** @nullable */
   lastSentAt: number | null;
+  perPaymentEnabled: boolean;
+  perPaymentTemplate: string;
+  defaultPerPaymentTemplate: string;
+  perPaymentBodyId: string;
+  perPaymentPreview: string;
 }
 
 export interface OwnerReportSettingsInput {
@@ -816,6 +821,9 @@ export interface OwnerReportSettingsInput {
   hour?: number;
   template?: string;
   bodyId?: string;
+  perPaymentEnabled?: boolean;
+  perPaymentTemplate?: string;
+  perPaymentBodyId?: string;
 }
 
 export interface OwnerReportSendResult {

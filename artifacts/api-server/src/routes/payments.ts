@@ -21,6 +21,7 @@ import {
 } from "@workspace/api-zod";
 import { logActivity } from "../lib/activity";
 import { logger } from "../lib/logger";
+import { fireOwnerPaymentReport } from "../lib/owner-report";
 import { firePaymentSms, fireCommissionSms, fireSurveySms, sendPaymentSms, getSmsSettings, normalizePhone } from "../lib/sms";
 import {
   getLoyaltySettings,
@@ -558,6 +559,15 @@ router.post("/payments", async (req, res): Promise<void> => {
     serviceName: payment.serviceName ?? null,
     loyalty: loyaltySms,
   });
+
+  // گزارش مالی به موبایل مدیر بعد از هر پرداخت خدمت (اگر روشن باشد) — آتش و فراموش
+  if (!isDepositPayment(payment)) {
+    fireOwnerPaymentReport({
+      paymentId: payment.id,
+      serviceName: payment.serviceName ?? null,
+      patientName: payment.patientName ?? paymentPatient?.name ?? null,
+    });
+  }
 
   // پیامک نظرسنجی پس از مراجعه — فقط وقتی بیمارِ پرداخت مشخص است؛ محدودیت تکرار
   // و روشن‌بودن قابلیت داخل خود تابع بررسی می‌شود (آتش و فراموش)

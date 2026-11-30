@@ -1,10 +1,12 @@
-import { and, desc, eq, inArray } from "drizzle-orm";
-import { db, appSettingsTable, scheduledSmsTable } from "@workspace/db";
-import { computeAccountingSummary, type AccountingSummary } from "./accounting-summary";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { db, appSettingsTable, paymentsTable, scheduledSmsTable } from "@workspace/db";
+import { DEPOSIT_NOTE } from "./payment-effects";
+import { computeAccountingSummary, computePaymentProfit, type AccountingSummary } from "./accounting-summary";
+import { logger } from "./logger";
 import { shamsiMonthBounds, tehranTodayBounds } from "./tehran-period";
 import { SHAMSI_MONTHS, shamsiDateText, tehranParts, tehranShamsi } from "./tehran-time";
 import { claimScheduledSms, finishScheduledSms } from "./scheduled-sms";
-import { clampHour, formatToman, normalizePhone, renderTemplate, sendSms, type SmsSettings } from "./sms";
+import { clampHour, formatToman, getSmsSettings, normalizePhone, renderTemplate, sendSms, type SmsSettings } from "./sms";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // گزارش مالی روزانهٔ مدیر: هر روز از ساعت تعیین‌شده (به وقت تهران) یک پیامک به
@@ -22,6 +24,10 @@ export const OWNER_REPORT_KEYS = {
   hour: "sms_owner_report_hour",
   template: "sms_template_owner_report",
   bodyId: "sms_bodyid_owner_report",
+  // پیامک بعد از هر پرداخت (خدمت انجام‌شده)
+  perPaymentEnabled: "sms_enabled_owner_report_per_payment",
+  perPaymentTemplate: "sms_template_owner_report_payment",
+  perPaymentBodyId: "sms_bodyid_owner_report_payment",
 } as const;
 
 export const OWNER_REPORT_DEFAULT_HOUR = 21;
@@ -35,6 +41,15 @@ export const DEFAULT_OWNER_REPORT_TEMPLATE =
   "درآمد {ماه}: {درآمد_ماه} تومان\n" +
   "سود {ماه}: {سود_ماه} تومان{لیزر}";
 
+// پیامک بعد از هر پرداخت: این خدمت + جمع امروز و ماه تا همین لحظه
+export const DEFAULT_OWNER_PAYMENT_TEMPLATE =
+  "خدمت {خدمت} ({مراجع}) با مبلغ {مبلغ} تومان انجام شد، سود {سود_خدمت} تومان\n" +
+  "درآمد امروز تا الان: {درآمد_امروز} تومان، سود: {سود_امروز} تومان\n" +
+  "درآمد {ماه} تا الان: {درآمد_ماه} تومان، سود: {سود_ماه} تومان";
+
+// پترن پیامک پرداخت: {0}=خدمت {1}=مبلغ {2}=سود خدمت {3}=درآمد امروز {4}=سود امروز {5}=درآمد ماه {6}=سود ماه
+export const OWNER_PAYMENT_PATTERN_VARS = ["خدمت", "مبلغ", "سود_خدمت", "درآمد_امروز", "سود_امروز", "درآمد_ماه", "سود_ماه"];
+
 // ترتیب متغیرها در حالت خدماتی (پترن): {0}=تاریخ {1}=درآمد امروز {2}=سود امروز {3}=درآمد ماه {4}=سود ماه
 export const OWNER_REPORT_PATTERN_VARS = ["تاریخ", "درآمد_امروز", "سود_امروز", "درآمد_ماه", "سود_ماه"];
 
@@ -44,6 +59,9 @@ export interface OwnerReportSettings {
   hour: number;
   template: string;
   bodyId: string;
+  perPaymentEnabled: boolean;
+  perPaymentTemplate: string;
+  perPaymentBodyId: string;
 }
 
 export async function getOwnerReportSettings(): Promise<OwnerReportSettings> {
@@ -53,12 +71,16 @@ export async function getOwnerReportSettings(): Promise<OwnerReportSettings> {
     .where(inArray(appSettingsTable.key, Object.values(OWNER_REPORT_KEYS)));
   const map = new Map(rows.map((r) => [r.key, r.value]));
   const template = map.get(OWNER_REPORT_KEYS.template);
+  const perPaymentTemplate = map.get(OWNER_REPORT_KEYS.perPaymentTemplate);
   return {
     enabled: map.get(OWNER_REPORT_KEYS.enabled) === "true",
     phone: (map.get(OWNER_REPORT_KEYS.phone) ?? "").trim(),
     hour: clampHour(map.get(OWNER_REPORT_KEYS.hour), OWNER_REPORT_DEFAULT_HOUR),
     template: template && template.trim() ? template : DEFAULT_OWNER_REPORT_TEMPLATE,
     bodyId: (map.get(OWNER_REPORT_KEYS.bodyId) ?? "").trim(),
+    perPaymentEnabled: map.get(OWNER_REPORT_KEYS.perPaymentEnabled) === "true",
+    perPaymentTemplate: perPaymentTemplate && perPaymentTemplate.trim() ? perPaymentTemplate : DEFAULT_OWNER_PAYMENT_TEMPLATE,
+    perPaymentBodyId: (map.get(OWNER_REPORT_KEYS.perPaymentBodyId) ?? "").trim(),
   };
 }
 
@@ -154,4 +176,78 @@ export async function lastOwnerReportSentAt(): Promise<number | null> {
     .limit(1)
     .get();
   return row?.at ?? null;
+}
+
+// ── پیامک بعد از هر پرداخت ─────────────────────────────────────────────────────
+
+export interface OwnerPaymentInfo {
+  paymentId: number;
+  serviceName: string | null;
+  patientName: string | null;
+}
+
+export async function buildOwnerPaymentText(
+  settings: OwnerReportSettings,
+  info: OwnerPaymentInfo,
+  nowMs: number,
+): Promise<{ text: string; vars: Record<string, string> } | null> {
+  const profit = await computePaymentProfit(info.paymentId);
+  if (!profit) return null;
+  const vars = {
+    ...ownerReportVars(await computeOwnerReportFigures(nowMs), nowMs),
+    "خدمت": info.serviceName?.trim() || profit.serviceName?.trim() || "—",
+    "مراجع": info.patientName?.trim() || profit.patientName?.trim() || "—",
+    "مبلغ": formatToman(profit.amount),
+    "سود_خدمت": formatSignedToman(profit.profit),
+  };
+  return { text: renderTemplate(settings.perPaymentTemplate, vars), vars };
+}
+
+/** بعد از ثبت هر پرداخت خدمت (نه بیعانه) صدا زده می‌شود؛ هرگز خطا پرتاب نمی‌کند */
+export async function sendOwnerPaymentReport(info: OwnerPaymentInfo, nowMs = Date.now()): Promise<boolean> {
+  try {
+    const settings = await getOwnerReportSettings();
+    if (!settings.perPaymentEnabled || !normalizePhone(settings.phone)) return false;
+    const sms = await getSmsSettings();
+    if (!sms.username || !sms.password) return false;
+    const built = await buildOwnerPaymentText(settings, info, nowMs);
+    if (!built) return false;
+    const result = await sendSms({
+      to: settings.phone,
+      text: built.text,
+      eventType: "owner_report",
+      recipientName: "گزارش مدیر",
+      pattern: sms.sendMode === "pattern"
+        ? { bodyId: settings.perPaymentBodyId, args: OWNER_PAYMENT_PATTERN_VARS.map((k) => built.vars[k]) }
+        : undefined,
+    });
+    return result.ok;
+  } catch (err) {
+    logger.warn({ err }, "owner payment report SMS failed");
+    return false;
+  }
+}
+
+export function fireOwnerPaymentReport(info: OwnerPaymentInfo): void {
+  void sendOwnerPaymentReport(info);
+}
+
+/** پیش‌نمایش پیامک پرداخت: با آخرین پرداخت خدمت، وگرنه با یک خدمت نمونه */
+export async function ownerPaymentPreview(settings: OwnerReportSettings, nowMs: number): Promise<string> {
+  const last = await db
+    .select({ id: paymentsTable.id, serviceName: paymentsTable.serviceName, patientName: paymentsTable.patientName })
+    .from(paymentsTable)
+    .where(sql`coalesce(${paymentsTable.notes}, '') <> ${DEPOSIT_NOTE}`)
+    .orderBy(desc(paymentsTable.id))
+    .limit(1)
+    .get();
+  if (last) {
+    const built = await buildOwnerPaymentText(settings, { paymentId: last.id, serviceName: last.serviceName, patientName: last.patientName }, nowMs);
+    if (built) return built.text;
+  }
+  const vars = {
+    ...ownerReportVars(await computeOwnerReportFigures(nowMs), nowMs),
+    "خدمت": "بوتاکس (نمونه)", "مراجع": "مراجع نمونه", "مبلغ": formatToman(8_000_000), "سود_خدمت": formatToman(2_500_000),
+  };
+  return renderTemplate(settings.perPaymentTemplate, vars);
 }

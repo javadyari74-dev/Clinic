@@ -16,4 +16,9 @@ export interface OwnerReportSettings {
   preview: string;
   /** @nullable */
   lastSentAt: number | null;
+  perPaymentEnabled: boolean;
+  perPaymentTemplate: string;
+  defaultPerPaymentTemplate: string;
+  perPaymentBodyId: string;
+  perPaymentPreview: string;
 }

@@ -12,4 +12,7 @@ export interface OwnerReportSettingsInput {
   hour?: number;
   template?: string;
   bodyId?: string;
+  perPaymentEnabled?: boolean;
+  perPaymentTemplate?: string;
+  perPaymentBodyId?: string;
 }

@@ -39,6 +39,8 @@ import {
   OWNER_REPORT_KEYS,
   OWNER_REPORT_DEFAULT_HOUR,
   DEFAULT_OWNER_REPORT_TEMPLATE,
+  DEFAULT_OWNER_PAYMENT_TEMPLATE,
+  ownerPaymentPreview,
   getOwnerReportSettings,
   buildOwnerReportText,
   sendOwnerReportNow,
@@ -182,7 +184,8 @@ router.put("/sms/settings", async (req, res): Promise<void> => {
 
 async function ownerReportResponse() {
   const s = await getOwnerReportSettings();
-  const { text } = await buildOwnerReportText(s, Date.now());
+  const now = Date.now();
+  const { text } = await buildOwnerReportText(s, now);
   return {
     enabled: s.enabled,
     phone: s.phone,
@@ -192,6 +195,11 @@ async function ownerReportResponse() {
     bodyId: s.bodyId,
     preview: text,
     lastSentAt: await lastOwnerReportSentAt(),
+    perPaymentEnabled: s.perPaymentEnabled,
+    perPaymentTemplate: s.perPaymentTemplate,
+    defaultPerPaymentTemplate: DEFAULT_OWNER_PAYMENT_TEMPLATE,
+    perPaymentBodyId: s.perPaymentBodyId,
+    perPaymentPreview: await ownerPaymentPreview(s, now),
   };
 }
 
@@ -216,24 +224,29 @@ router.put("/sms/owner-report", async (req, res): Promise<void> => {
     }
     writes.push([OWNER_REPORT_KEYS.phone, phone]);
   }
-  if (b.bodyId !== undefined) {
-    const v = b.bodyId.trim();
+  for (const [field, key] of [["bodyId", OWNER_REPORT_KEYS.bodyId], ["perPaymentBodyId", OWNER_REPORT_KEYS.perPaymentBodyId]] as const) {
+    const raw = b[field];
+    if (raw === undefined) continue;
+    const v = raw.trim();
     if (v !== "" && !/^\d+$/.test(v)) {
       res.status(400).json({ error: "کد پترن باید فقط شامل رقم باشد" });
       return;
     }
-    writes.push([OWNER_REPORT_KEYS.bodyId, v]);
+    writes.push([key, v]);
   }
-  if (b.enabled !== undefined) {
-    if (b.enabled) {
-      const current = await getOwnerReportSettings();
-      const phone = b.phone !== undefined ? writes.find(([k]) => k === OWNER_REPORT_KEYS.phone)?.[1] : current.phone;
-      if (!phone) {
-        res.status(400).json({ error: "برای روشن کردن گزارش روزانه، ابتدا شمارهٔ موبایل خود را وارد کنید" });
-        return;
-      }
+  // روشن کردن هر کدام از دو گزارش بدون شمارهٔ موبایل معنی ندارد
+  if (b.enabled === true || b.perPaymentEnabled === true) {
+    const current = await getOwnerReportSettings();
+    const phone = b.phone !== undefined ? writes.find(([k]) => k === OWNER_REPORT_KEYS.phone)?.[1] : current.phone;
+    if (!phone) {
+      res.status(400).json({ error: "برای روشن کردن گزارش، ابتدا شمارهٔ موبایل خود را وارد کنید" });
+      return;
     }
-    writes.push([OWNER_REPORT_KEYS.enabled, String(b.enabled)]);
+  }
+  if (b.enabled !== undefined) writes.push([OWNER_REPORT_KEYS.enabled, String(b.enabled)]);
+  if (b.perPaymentEnabled !== undefined) writes.push([OWNER_REPORT_KEYS.perPaymentEnabled, String(b.perPaymentEnabled)]);
+  if (b.perPaymentTemplate !== undefined) {
+    writes.push([OWNER_REPORT_KEYS.perPaymentTemplate, b.perPaymentTemplate.trim() === "" ? "" : b.perPaymentTemplate]);
   }
   if (b.hour !== undefined) writes.push([OWNER_REPORT_KEYS.hour, String(clampHour(b.hour, OWNER_REPORT_DEFAULT_HOUR))]);
   // قالب خالی یعنی «برگشت به متن پیش‌فرض»

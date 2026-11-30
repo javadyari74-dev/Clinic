@@ -1314,7 +1314,12 @@ export const GetOwnerReportSettingsResponse = zod.object({
   "defaultTemplate": zod.string(),
   "bodyId": zod.string(),
   "preview": zod.string(),
-  "lastSentAt": zod.number().nullable()
+  "lastSentAt": zod.number().nullable(),
+  "perPaymentEnabled": zod.boolean(),
+  "perPaymentTemplate": zod.string(),
+  "defaultPerPaymentTemplate": zod.string(),
+  "perPaymentBodyId": zod.string(),
+  "perPaymentPreview": zod.string()
 })
 
 
@@ -1323,7 +1328,10 @@ export const UpdateOwnerReportSettingsBody = zod.object({
   "phone": zod.string().optional(),
   "hour": zod.number().optional(),
   "template": zod.string().optional(),
-  "bodyId": zod.string().optional()
+  "bodyId": zod.string().optional(),
+  "perPaymentEnabled": zod.boolean().optional(),
+  "perPaymentTemplate": zod.string().optional(),
+  "perPaymentBodyId": zod.string().optional()
 })
 
 export const UpdateOwnerReportSettingsResponse = zod.object({
@@ -1334,7 +1342,12 @@ export const UpdateOwnerReportSettingsResponse = zod.object({
   "defaultTemplate": zod.string(),
   "bodyId": zod.string(),
   "preview": zod.string(),
-  "lastSentAt": zod.number().nullable()
+  "lastSentAt": zod.number().nullable(),
+  "perPaymentEnabled": zod.boolean(),
+  "perPaymentTemplate": zod.string(),
+  "defaultPerPaymentTemplate": zod.string(),
+  "perPaymentBodyId": zod.string(),
+  "perPaymentPreview": zod.string()
 })
 
 

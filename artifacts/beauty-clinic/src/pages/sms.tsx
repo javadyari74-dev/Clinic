@@ -1423,7 +1423,7 @@ function LogsTab() {
 // ─── Main page ───────────────────────────────────────────────────────────────
 
 export default function Sms() {
-  // گزارش مالی روزانه (درآمد و سود) فقط برای مدیر
+  // گزارش مالی به موبایل مدیر (بعد از هر پرداخت و روزانه) فقط برای مدیر
   const { user } = useAuth();
   const isAdmin = user?.role === "admin";
   return (
@@ -1455,7 +1455,7 @@ export default function Sms() {
           {isAdmin && (
             <TabsTrigger value="owner-report" data-testid="tab-owner-report">
               <ChartNoAxesCombined className="size-4" />
-              گزارش روزانه
+              گزارش مالی
             </TabsTrigger>
           )}
         </TabsList>

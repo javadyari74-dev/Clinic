@@ -240,3 +240,65 @@ describe("API", () => {
     expect(asAdmin.body.data[0].message).toContain("۵,۰۰۰,۰۰۰");
   });
 });
+
+describe("after each payment", () => {
+  async function servicePayment(amount: number) {
+    const [svc] = await dbm.db
+      .insert(dbm.servicesTable)
+      .values({ name: "فیلر لب", price: 8_000_000, doctorFee: 3_000_000, materialCost: 2_500_000 })
+      .returning();
+    const [a] = await dbm.db
+      .insert(dbm.appointmentsTable)
+      .values({ patientId, serviceId: svc.id, scheduledAt: Date.now() - 3600_000, status: "scheduled" })
+      .returning();
+    const r = await call("admin", "POST", "/payments", {
+      appointmentId: a.id, originalAmount: 8_000_000, amount, method: "cash",
+    });
+    expect(r.status).toBe(201);
+    return { appointmentId: a.id, paymentId: r.body.id as number };
+  }
+  const ownerSent = () => sent.filter((m) => m.eventType === "owner_report");
+  async function waitForOwnerSms(n: number) {
+    for (let i = 0; i < 50 && ownerSent().length < n; i++) await new Promise((r) => setTimeout(r, 20));
+  }
+
+  it("is off by default", async () => {
+    await setSettings({ sms_owner_report_phone: "09351112233" });
+    await servicePayment(8_000_000);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(ownerSent()).toHaveLength(0);
+  });
+
+  it("texts this service's amount and profit with today's and this month's totals", async () => {
+    await setSettings({ sms_enabled_owner_report_per_payment: "true", sms_owner_report_phone: "09351112233" });
+    await servicePayment(8_000_000);
+    await waitForOwnerSms(1);
+    expect(ownerSent()).toHaveLength(1);
+    const m = ownerSent()[0];
+    expect(m.to).toBe("09351112233");
+    expect(m.text).toContain("خدمت فیلر لب (سارا) با مبلغ ۸,۰۰۰,۰۰۰ تومان انجام شد، سود ۲,۵۰۰,۰۰۰ تومان");
+    expect(m.text).toContain("درآمد امروز تا الان: ۸,۰۰۰,۰۰۰ تومان، سود: ۲,۵۰۰,۰۰۰ تومان");
+    expect(m.text).toMatch(/درآمد \S+ تا الان: ۸,۰۰۰,۰۰۰ تومان، سود: ۲,۵۰۰,۰۰۰ تومان/);
+  });
+
+  it("counts the service cost only once when a visit is paid in instalments", async () => {
+    const { appointmentId } = await servicePayment(5_000_000);
+    const r = await call("admin", "POST", "/payments", {
+      appointmentId, originalAmount: 3_000_000, amount: 3_000_000, method: "card",
+    });
+    expect(r.status).toBe(201);
+    const first = await (await import("../src/lib/accounting-summary")).computePaymentProfit(r.body.id - 1);
+    const second = await (await import("../src/lib/accounting-summary")).computePaymentProfit(r.body.id);
+    expect(first?.profit).toBe(5_000_000 - 5_500_000);
+    expect(second?.profit).toBe(3_000_000);
+  });
+
+  it("needs a phone before it can be turned on, and is admin-only", async () => {
+    expect((await call("admin", "PUT", "/sms/owner-report", { perPaymentEnabled: true })).status).toBe(400);
+    expect((await call("smsuser", "PUT", "/sms/owner-report", { perPaymentEnabled: false })).status).toBe(403);
+    const ok = await call("admin", "PUT", "/sms/owner-report", { phone: "09351112233", perPaymentEnabled: true });
+    expect(ok.body).toMatchObject({ perPaymentEnabled: true, enabled: false });
+    expect(ok.body.perPaymentPreview).toContain("درآمد امروز تا الان");
+  });
+});
+

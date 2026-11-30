@@ -108,3 +108,51 @@ export async function computeAccountingSummary(start: number, end: number): Prom
     expensesByCategory,
   };
 }
+
+export interface PaymentProfit {
+  amount: number;
+  serviceCost: number;
+  commissions: number;
+  profit: number;
+  // نام خدمت و مراجع از نوبت (برای وقتی که روی ردیف پرداخت ذخیره نشده)
+  serviceName: string | null;
+  patientName: string | null;
+}
+
+/**
+ * سود یک پرداخت با همان قاعدهٔ حسابداری: مبلغ دریافتی − هزینهٔ خدمت (فقط اگر این پرداخت
+ * اولین پرداخت غیربیعانهٔ نوبت باشد؛ هزینه یک‌بار شمرده می‌شود) − پورسانت‌های همین پرداخت.
+ */
+export async function computePaymentProfit(paymentId: number): Promise<PaymentProfit | null> {
+  const [row] = await db.all<{
+    amount: number; appointment_id: number; first_id: number | null; commissions: number;
+    service_name: string | null; patient_name: string | null;
+  }>(sql`
+    SELECT p.amount, p.appointment_id,
+      coalesce(p.service_name, (SELECT s.name FROM appointments a JOIN services s ON s.id = a.service_id WHERE a.id = p.appointment_id)) AS service_name,
+      coalesce(p.patient_name, (SELECT pt.name FROM appointments a JOIN patients pt ON pt.id = a.patient_id WHERE a.id = p.appointment_id)) AS patient_name,
+      (SELECT p2.id FROM payments p2
+        WHERE p2.appointment_id = p.appointment_id AND coalesce(p2.notes, '') <> 'بیعانه'
+        ORDER BY p2.paid_at, p2.id LIMIT 1) AS first_id,
+      (SELECT coalesce(sum(c.amount), 0) FROM commissions c WHERE c.payment_id = p.id) AS commissions
+    FROM payments p WHERE p.id = ${paymentId}
+  `);
+  if (!row) return null;
+  let serviceCost = 0;
+  if (row.first_id === paymentId) {
+    const [c] = await db.all<{ cost: number }>(sql`
+      SELECT ${APPT_COST} AS cost
+      FROM appointments a
+      INNER JOIN services s ON s.id = a.service_id
+      ${PRICE_VERSION_JOIN}
+      WHERE a.id = ${row.appointment_id}
+    `);
+    serviceCost = Number(c?.cost ?? 0);
+  }
+  const amount = Number(row.amount);
+  const commissions = Number(row.commissions);
+  return {
+    amount, serviceCost, commissions, profit: amount - serviceCost - commissions,
+    serviceName: row.service_name, patientName: row.patient_name,
+  };
+}
