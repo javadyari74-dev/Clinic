@@ -33,6 +33,8 @@ nsis:
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: مطب زیبایی دکتر یاری
+  # The NSIS bundled with electron-builder has no complete "Persian" language file
+  # (it is named Farsi and lacks strings), so fa_IR makes the build fail on every
+  # platform. The setup wizard is English; the app itself and its shortcut are Persian.
   installerLanguages:
-    - fa_IR
     - en_US
