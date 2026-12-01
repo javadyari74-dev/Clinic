@@ -6,7 +6,7 @@ import { logger } from "./logger";
 import { shamsiMonthBounds, tehranTodayBounds } from "./tehran-period";
 import { SHAMSI_MONTHS, shamsiDateText, tehranParts, tehranShamsi } from "./tehran-time";
 import { claimScheduledSms, finishScheduledSms } from "./scheduled-sms";
-import { clampHour, formatToman, getSmsSettings, normalizePhone, renderTemplate, sendSms, type SmsSettings } from "./sms";
+import { clampHour, formatToman, toPersianDigits, getSmsSettings, normalizePhone, renderTemplate, sendSms, type SmsSettings } from "./sms";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // گزارش مالی روزانهٔ مدیر: هر روز از ساعت تعیین‌شده (به وقت تهران) یک پیامک به
@@ -47,11 +47,28 @@ export const DEFAULT_OWNER_PAYMENT_TEMPLATE =
   "درآمد امروز تا الان: {درآمد_امروز} تومان، سود: {سود_امروز} تومان\n" +
   "درآمد {ماه} تا الان: {درآمد_ماه} تومان، سود: {سود_ماه} تومان";
 
-// پترن پیامک پرداخت: {0}=خدمت {1}=مبلغ {2}=سود خدمت {3}=درآمد امروز {4}=سود امروز {5}=درآمد ماه {6}=سود ماه
-export const OWNER_PAYMENT_PATTERN_VARS = ["خدمت", "مبلغ", "سود_خدمت", "درآمد_امروز", "سود_امروز", "درآمد_ماه", "سود_ماه"];
+// حالت خدماتی (پترن): ملی‌پیامک متغیر متنی آزاد (مثل نام خدمت) را تأیید نمی‌کند، پس همهٔ
+// متغیرهای پترن فقط عددند (زیان با علامت منفی، تاریخ به‌صورت ۱۴۰۵/۰۹/۱۰).
+// پترن پیامک پرداخت: {0}=مبلغ {1}=سود خدمت {2}=درآمد امروز {3}=سود امروز {4}=درآمد ماه {5}=سود ماه
+// پترن گزارش روزانه: {0}=تاریخ {1}=درآمد امروز {2}=سود امروز {3}=درآمد ماه {4}=سود ماه
 
-// ترتیب متغیرها در حالت خدماتی (پترن): {0}=تاریخ {1}=درآمد امروز {2}=سود امروز {3}=درآمد ماه {4}=سود ماه
-export const OWNER_REPORT_PATTERN_VARS = ["تاریخ", "درآمد_امروز", "سود_امروز", "درآمد_ماه", "سود_ماه"];
+/** مبلغ برای متغیر پترن: فقط رقم و جداکننده؛ زیان با «-» */
+export function patternAmount(amount: number): string {
+  const n = Math.round(amount);
+  return n < 0 ? `-${formatToman(-n)}` : formatToman(n);
+}
+
+function totalsPatternArgs(f: OwnerReportFigures): string[] {
+  return [
+    patternAmount(f.today.revenue), patternAmount(f.today.netProfit),
+    patternAmount(f.month.revenue), patternAmount(f.month.netProfit),
+  ];
+}
+
+function numericShamsiDate(nowMs: number): string {
+  const [jy, jm, jd] = tehranShamsi(nowMs);
+  return toPersianDigits(`${jy}/${String(jm).padStart(2, "0")}/${String(jd).padStart(2, "0")}`);
+}
 
 export interface OwnerReportSettings {
   enabled: boolean;
@@ -121,20 +138,28 @@ export function ownerReportVars(f: OwnerReportFigures, nowMs: number): Record<st
   };
 }
 
-export async function buildOwnerReportText(settings: OwnerReportSettings, nowMs: number): Promise<{ text: string; vars: Record<string, string> }> {
-  const vars = ownerReportVars(await computeOwnerReportFigures(nowMs), nowMs);
-  return { text: renderTemplate(settings.template, vars), vars };
+export async function buildOwnerReportText(
+  settings: OwnerReportSettings,
+  nowMs: number,
+): Promise<{ text: string; vars: Record<string, string>; patternArgs: string[] }> {
+  const figures = await computeOwnerReportFigures(nowMs);
+  const vars = ownerReportVars(figures, nowMs);
+  return {
+    text: renderTemplate(settings.template, vars),
+    vars,
+    patternArgs: [numericShamsiDate(nowMs), ...totalsPatternArgs(figures)],
+  };
 }
 
 async function sendOwnerReport(settings: OwnerReportSettings, sms: SmsSettings, nowMs: number) {
-  const { text, vars } = await buildOwnerReportText(settings, nowMs);
+  const { text, patternArgs } = await buildOwnerReportText(settings, nowMs);
   const result = await sendSms({
     to: settings.phone,
     text,
     eventType: "owner_report",
     recipientName: "گزارش مدیر",
     pattern: sms.sendMode === "pattern"
-      ? { bodyId: settings.bodyId, args: OWNER_REPORT_PATTERN_VARS.map((k) => vars[k]) }
+      ? { bodyId: settings.bodyId, args: patternArgs }
       : undefined,
   });
   return { ...result, text };
@@ -190,17 +215,22 @@ export async function buildOwnerPaymentText(
   settings: OwnerReportSettings,
   info: OwnerPaymentInfo,
   nowMs: number,
-): Promise<{ text: string; vars: Record<string, string> } | null> {
+): Promise<{ text: string; vars: Record<string, string>; patternArgs: string[] } | null> {
   const profit = await computePaymentProfit(info.paymentId);
   if (!profit) return null;
+  const figures = await computeOwnerReportFigures(nowMs);
   const vars = {
-    ...ownerReportVars(await computeOwnerReportFigures(nowMs), nowMs),
+    ...ownerReportVars(figures, nowMs),
     "خدمت": info.serviceName?.trim() || profit.serviceName?.trim() || "—",
     "مراجع": info.patientName?.trim() || profit.patientName?.trim() || "—",
     "مبلغ": formatToman(profit.amount),
     "سود_خدمت": formatSignedToman(profit.profit),
   };
-  return { text: renderTemplate(settings.perPaymentTemplate, vars), vars };
+  return {
+    text: renderTemplate(settings.perPaymentTemplate, vars),
+    vars,
+    patternArgs: [patternAmount(profit.amount), patternAmount(profit.profit), ...totalsPatternArgs(figures)],
+  };
 }
 
 /** بعد از ثبت هر پرداخت خدمت (نه بیعانه) صدا زده می‌شود؛ هرگز خطا پرتاب نمی‌کند */
@@ -218,7 +248,7 @@ export async function sendOwnerPaymentReport(info: OwnerPaymentInfo, nowMs = Dat
       eventType: "owner_report",
       recipientName: "گزارش مدیر",
       pattern: sms.sendMode === "pattern"
-        ? { bodyId: settings.perPaymentBodyId, args: OWNER_PAYMENT_PATTERN_VARS.map((k) => built.vars[k]) }
+        ? { bodyId: settings.perPaymentBodyId, args: built.patternArgs }
         : undefined,
     });
     return result.ok;

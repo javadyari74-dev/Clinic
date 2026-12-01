@@ -195,7 +195,7 @@ describe("daily schedule", () => {
     });
     await payment(1_000_000, TODAY(10));
     await sched.runScheduledSms(TODAY(20));
-    expect(sent[0].pattern).toEqual({ bodyId: "778899", args: ["۹ آذر ۱۴۰۵", "۱,۰۰۰,۰۰۰", "۱,۰۰۰,۰۰۰", "۱,۰۰۰,۰۰۰", "۱,۰۰۰,۰۰۰"] });
+    expect(sent[0].pattern).toEqual({ bodyId: "778899", args: ["۱۴۰۵/۰۹/۰۹", "۱,۰۰۰,۰۰۰", "۱,۰۰۰,۰۰۰", "۱,۰۰۰,۰۰۰", "۱,۰۰۰,۰۰۰"] });
   });
 
   it("'send now' works at any hour and does not use up today's automatic report", async () => {
@@ -279,6 +279,19 @@ describe("after each payment", () => {
     expect(m.text).toContain("خدمت فیلر لب (سارا) با مبلغ ۸,۰۰۰,۰۰۰ تومان انجام شد، سود ۲,۵۰۰,۰۰۰ تومان");
     expect(m.text).toContain("درآمد امروز تا الان: ۸,۰۰۰,۰۰۰ تومان، سود: ۲,۵۰۰,۰۰۰ تومان");
     expect(m.text).toMatch(/درآمد \S+ تا الان: ۸,۰۰۰,۰۰۰ تومان، سود: ۲,۵۰۰,۰۰۰ تومان/);
+  });
+
+  it("sends only numbers to the pattern (no service name), losses with a minus sign", async () => {
+    await setSettings({
+      sms_enabled_owner_report_per_payment: "true", sms_owner_report_phone: "09351112233",
+      sms_send_mode: "pattern", sms_bodyid_owner_report_payment: "556677",
+    });
+    await servicePayment(5_000_000); // هزینه ۵,۵۰۰,۰۰۰ → زیان ۵۰۰,۰۰۰
+    await waitForOwnerSms(1);
+    expect(ownerSent()[0].pattern).toEqual({
+      bodyId: "556677",
+      args: ["۵,۰۰۰,۰۰۰", "-۵۰۰,۰۰۰", "۵,۰۰۰,۰۰۰", "-۵۰۰,۰۰۰", "۵,۰۰۰,۰۰۰", "-۵۰۰,۰۰۰"],
+    });
   });
 
   it("counts the service cost only once when a visit is paid in instalments", async () => {
