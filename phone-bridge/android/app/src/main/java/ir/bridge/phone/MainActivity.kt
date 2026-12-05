@@ -96,6 +96,12 @@ class MainActivity : Activity() {
 
     private fun addSettings(col: LinearLayout) {
         val p = app.prefs
+        val local = CheckBox(this).apply {
+            text = "فقط ارتباط مستقیم دو گوشی (هات‌اسپات، بدون اینترنت) — پیشنهادی"
+            isChecked = p.localOnly
+        }
+        col.addView(local)
+        col.addView(Ui.text(this, "تنظیمات زیر فقط وقتی تیک بالا برداشته شود (اتصال از راه دور از طریق اینترنت) استفاده می‌شوند:", 13f, color = Color.GRAY))
         col.addView(Ui.text(this, "آدرس ثابت (DDNS)، مثلاً myhome.duckdns.org — برای اتصال از بیرون خانه توصیه می‌شود:", 14f))
         val host = EditText(this).apply { setText(p.ddnsHost); inputType = InputType.TYPE_TEXT_VARIATION_URI; hint = "myhome.duckdns.org" }
         col.addView(host)
@@ -133,6 +139,7 @@ class MainActivity : Activity() {
             p.ddnsUpdateUrl = url.text.toString()
             p.externalPort = port.text.toString().toIntOrNull()?.coerceIn(1024, 65535) ?: 8443
             p.upnpEnabled = upnp.isChecked
+            p.localOnly = local.isChecked
             p.audioSource = sources[spinner.selectedItemPosition].first
             p.duckPercent = duck.progress
             restartService()
@@ -158,10 +165,11 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) = render()
 
-    /** The address the iPhone should use: stable DDNS name > public IP > home-network IP. */
+    /** The address the iPhone should use. Offline: the fixed mDNS name. Online: DDNS name > public IP > LAN IP. */
     private fun baseUrl(): String {
         val st = app.status; val p = app.prefs
         return when {
+            p.localOnly -> "https://${Mdns.FQDN}:${p.httpsPort}/"
             p.ddnsHost.isNotBlank() -> "https://${p.ddnsHost}:${p.externalPort}/"
             st.portMapped && st.externalIp != null && !Net.isPrivate(st.externalIp!!) -> "https://${st.externalIp}:${p.externalPort}/"
             else -> "https://${st.lanIps.firstOrNull() ?: Net.localIpv4().firstOrNull() ?: "?"}:${p.httpsPort}/"
@@ -189,7 +197,10 @@ class MainActivity : Activity() {
         val lines = mutableListOf<String>()
         lines += "آی‌پی داخلی: ${st.lanIps.joinToString("، ").ifEmpty { "—" }}"
         st.serverError?.let { lines += "⚠️ خطای سرور: $it" }
-        lines += when (st.routerFound) {
+        if (p.localOnly) {
+            lines += "حالت بدون اینترنت: آیفون باید به هات‌اسپات همین گوشی (یا همان وای‌فای) وصل باشد."
+            lines += "نشانی ثابت: ${Mdns.FQDN}"
+        } else lines += when (st.routerFound) {
             null -> if (p.upnpEnabled) "مودم: در حال جست‌وجو…" else "UPnP خاموش است (پورت را دستی روی مودم باز کنید)"
             false -> "⚠️ مودم پیدا نشد یا UPnP آن خاموش است. UPnP را در تنظیمات مودم روشن کنید یا پورت ${p.externalPort} را دستی به ${st.lanIps.firstOrNull() ?: "این گوشی"}:${p.httpsPort} فوروارد کنید."
             true -> if (st.portMapped) "✅ پورت ${p.externalPort} روی مودم باز شد" else "⚠️ مودم پیدا شد ولی اجازهٔ باز کردن پورت نداد"
@@ -202,12 +213,16 @@ class MainActivity : Activity() {
         lines += "آیفون‌های متصل: ${app.hub.connectedCount}"
         statusText.text = lines.joinToString("\n")
 
-        val lan = st.lanIps.firstOrNull()
+        val lan = st.lanIps.firstOrNull { Net.isPrivate(it) }
         caText.text = if (lan != null)
-            "الف) آیفون را به همین وای‌فای وصل کنید و در Safari باز کنید:\nhttp://$lan:${p.caPort}/\nو گواهی را طبق توضیح نصب و Trust کنید.\nاثر انگشت: ${app.certs.caFingerprint}\n\nب) سپس این QR را با دوربین آیفون اسکن کنید، در Safari باز کنید و Share ← Add to Home Screen را بزنید:"
-        else "گوشی به وای‌فای وصل نیست."
+            "۰) هات‌اسپات این گوشی را روشن کنید و آیفون را به آن وصل کنید.\n" +
+            "الف) در Safari آیفون باز کنید:\nhttp://$lan:${p.caPort}/\nو گواهی را طبق توضیح نصب و Trust کنید.\nاثر انگشت: ${app.certs.caFingerprint}\n\n" +
+            "ب) سپس این QR را با دوربین آیفون اسکن کنید، در Safari باز کنید و Share ← Add to Home Screen را بزنید:"
+        else "هات‌اسپات خاموش است و گوشی به وای‌فای هم وصل نیست. هات‌اسپات را روشن کنید."
         val link = pairingLink()
-        linkText.text = link
+        linkText.text = if (p.localOnly && lan != null)
+            "$link\n\nاگر ${Mdns.FQDN} روی آیفون باز نشد، این لینک جایگزین را بزنید (با عوض شدن آی‌پی هات‌اسپات باید دوباره اسکن شود):\nhttps://$lan:${p.httpsPort}/?k=${p.secret}"
+        else link
         qr.setImageBitmap(qrBitmap(link))
         qr.visibility = if (st.serverRunning) View.VISIBLE else View.GONE
     }

@@ -27,6 +27,14 @@ class Prefs(ctx: Context) : PushStore {
     /** Plain-HTTP port that only serves the certificate to install on the iPhone (home network only). */
     val caPort: Int get() = 8080
 
+    /**
+     * Offline mode (default): the iPhone connects over the Android hotspot / same Wi-Fi only.
+     * No router changes, no DNS updates, no push via the internet; non-local clients are refused.
+     */
+    var localOnly: Boolean
+        get() = sp.getBoolean("local_only", true)
+        set(v) = sp.edit().putBoolean("local_only", v).apply()
+
     var upnpEnabled: Boolean
         get() = sp.getBoolean("upnp", true)
         set(v) = sp.edit().putBoolean("upnp", v).apply()

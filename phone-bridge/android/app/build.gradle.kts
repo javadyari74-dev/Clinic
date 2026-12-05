@@ -11,8 +11,8 @@ android {
         applicationId = "ir.bridge.phone"
         minSdk = 29
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
     }
 
     // Builds use the standard Android debug key, which is never committed to the repository.
@@ -41,5 +41,6 @@ dependencies {
     implementation("org.bouncycastle:bcprov-jdk18on:1.79")
     implementation("org.bouncycastle:bcpkix-jdk18on:1.79")
     implementation("com.google.zxing:core:3.5.3")
+    implementation("org.jmdns:jmdns:3.5.12")
     testImplementation("junit:junit:4.13.2")
 }

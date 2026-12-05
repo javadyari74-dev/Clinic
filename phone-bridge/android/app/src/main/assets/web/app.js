@@ -29,7 +29,7 @@ function warn(text) {
 }
 
 // ---------- connection ----------
-let ws = null, backoff = 1000, pingTimer = null, hello = null;
+let ws = null, backoff = 1000, pingTimer = null, hello = null, lostTimer = null;
 
 function connect() {
   if (!key()) { show('pair'); $('nav').classList.add('hidden'); return; }
@@ -45,9 +45,11 @@ function connect() {
   };
   ws.onclose = () => {
     setConn(false, 'قطع — تلاش دوباره…');
+    clearTimeout(lostTimer);
+    lostTimer = setTimeout(() => { if (!ws || ws.readyState !== 1) warn('⚠️ اتصال به گوشی اندروید قطع است. آیفون به هات‌اسپات اندروید وصل است؟ برنامهٔ «پل تلفن» روی اندروید روشن است؟'); }, 6000);
     clearInterval(pingTimer);
     setTimeout(connect, backoff);
-    backoff = Math.min(backoff * 2, 15000);
+    backoff = Math.min(backoff * 2, 5000);
   };
   ws.onerror = () => {};
 }
@@ -68,13 +70,18 @@ function onMessage(m) {
       break;
     case 'hello':
       hello = m; backoff = 1000;
+      clearTimeout(lostTimer); warn('');
       setConn(true, 'متصل به ' + (m.phone || 'اندروید'));
       pingTimer = setInterval(() => send({ t: 'ping' }), 15000);
       $('info').textContent = `گوشی: ${m.phone} — نسخه ${m.version} — آدرس: ${location.host}`;
       if (!document.querySelector('.view.active') || $('pair').classList.contains('active')) show(location.hash === '#sms' ? 'sms' : 'call');
-      refreshPushState(true);
+      $('pushCard').classList.toggle('hidden', !!m.localOnly);
+      $('offlineCard').classList.toggle('hidden', !m.localOnly);
+      if (!m.localOnly) refreshPushState(true);
+      updateActivate();
       break;
     case 'call': onCall(m); break;
+    case 'missed': addMissed(m); break;
     case 'sms': addSms(m.msg, true); break;
     case 'sms_list': setSmsList(m.items); break;
     case 'sms_status': if (!m.ok) alert('ارسال پیامک ناموفق بود'); break;
@@ -116,7 +123,35 @@ function onCall(m) {
 }
 
 $('answerBtn').onclick = () => { unlockAudio(); stopRing(); send({ t: 'answer' }); };
-$('rejectBtn').onclick = () => { stopRing(); send({ t: 'reject' }); };
+let rejectedAt = 0;
+$('rejectBtn').onclick = () => { rejectedAt = Date.now(); stopRing(); send({ t: 'reject' }); };
+
+// ---------- missed calls (kept on the iPhone) ----------
+function missedList() { try { return JSON.parse(localStorage.getItem('missed') || '[]'); } catch (_) { return []; } }
+function addMissed(m) {
+  if (Date.now() - rejectedAt < 8000) return; // rejected on purpose from here
+  const list = missedList();
+  if (list.some((x) => x.date === m.date)) return;
+  list.unshift({ number: m.number, name: m.name, date: m.date });
+  localStorage.setItem('missed', JSON.stringify(list.slice(0, 30)));
+  renderMissed();
+}
+function renderMissed() {
+  const list = missedList();
+  $('missedBox').classList.toggle('hidden', !list.length);
+  const box = $('missedList'); box.innerHTML = '';
+  for (const m of list) {
+    const row = document.createElement('div'); row.className = 'card mrow';
+    const t = document.createElement('div');
+    const n = document.createElement('b'); n.textContent = m.name || m.number;
+    const d = document.createElement('div'); d.className = 'muted'; d.textContent = (m.name ? m.number + ' — ' : '') + fmtDate(m.date);
+    t.append(n, d);
+    const b = document.createElement('button'); b.textContent = 'تماس';
+    b.onclick = () => { unlockAudio(); send({ t: 'dial', n: m.number }); };
+    row.append(t, b); box.appendChild(row);
+  }
+}
+$('clearMissed').onclick = () => { localStorage.removeItem('missed'); renderMissed(); };
 $('hangupBtn').onclick = () => send({ t: 'hangup' });
 $('takeBtn').onclick = () => { unlockAudio(); send({ t: 'take' }); };
 $('dialBtn').onclick = () => {
@@ -148,19 +183,51 @@ $('muteBtn').onclick = () => {
 // ---------- audio ----------
 let ctx = null, mic = null, micSrc = null, capNode = null, playNode = null, audioOn = false, ringOsc = null;
 
+function setSession(type) {
+  // 'playback' rings even with the silent switch on; 'play-and-record' is needed while talking.
+  try { if (navigator.audioSession) navigator.audioSession.type = type; } catch (_) {}
+}
+
 function unlockAudio() {
   // iOS only lets audio start inside a tap; create/resume the context here.
+  if (!audioOn) setSession('playback');
   if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
-  if (ctx.state === 'suspended') ctx.resume();
+  if (ctx.state !== 'running') ctx.resume();
+  keepAwake();
+  updateActivate();
 }
-document.addEventListener('touchend', unlockAudio, { once: true });
+document.addEventListener('touchend', unlockAudio);
+document.addEventListener('click', unlockAudio);
+
+// Show the "tap to enable ringing" screen whenever iOS has suspended our audio.
+function updateActivate() {
+  const ready = ctx && ctx.state === 'running';
+  $('activate').classList.toggle('hidden', !!ready || !key());
+}
+$('activateBtn').onclick = () => {
+  unlockAudio();
+  // A short silent buffer fully unlocks output on older iOS versions.
+  const b = ctx.createBuffer(1, 1, 22050), src = ctx.createBufferSource();
+  src.buffer = b; src.connect(ctx.destination); src.start(0);
+  setTimeout(updateActivate, 300);
+};
+setInterval(updateActivate, 3000);
+
+// Keep the screen on so the page (and its connection) stays alive.
+let wakeLock = null;
+async function keepAwake() {
+  try {
+    if ('wakeLock' in navigator && (!wakeLock || wakeLock.released)) wakeLock = await navigator.wakeLock.request('screen');
+  } catch (_) { /* not supported: the user sets Auto-Lock to Never */ }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { keepAwake(); updateActivate(); } });
 
 async function startAudio() {
   if (audioOn) return;
   audioOn = true;
   try {
     unlockAudio();
-    if (navigator.audioSession) navigator.audioSession.type = 'play-and-record';
+    setSession('play-and-record');
     await ctx.audioWorklet.addModule('/audio-worklet.js');
     mic = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
@@ -185,7 +252,9 @@ async function startAudio() {
 }
 
 function stopAudio() {
+  const wasOn = audioOn;
   audioOn = false;
+  if (wasOn) setSession('playback');
   if (mic) mic.getTracks().forEach((t) => t.stop());
   mic = null;
   if (micSrc) micSrc.disconnect();
@@ -204,7 +273,9 @@ function onAudio(buf) {
 }
 
 function startRing() {
-  if (ringOsc || !ctx || ctx.state !== 'running') { if (navigator.vibrate) navigator.vibrate([400, 200, 400]); return; }
+  document.body.classList.add('flash');
+  if (ringOsc) return;
+  if (!ctx || ctx.state !== 'running') { updateActivate(); if (navigator.vibrate) navigator.vibrate([400, 200, 400]); return; }
   const g = ctx.createGain(); g.gain.value = 0;
   const o1 = ctx.createOscillator(), o2 = ctx.createOscillator();
   o1.frequency.value = 440; o2.frequency.value = 480;
@@ -212,12 +283,13 @@ function startRing() {
   o1.start(); o2.start();
   const t0 = ctx.currentTime;
   for (let i = 0; i < 30; i++) { // 2 s on / 4 s off, like a phone ring
-    g.gain.setValueAtTime(0.15, t0 + i * 6);
+    g.gain.setValueAtTime(0.4, t0 + i * 6);
     g.gain.setValueAtTime(0, t0 + i * 6 + 2);
   }
   ringOsc = [o1, o2, g];
 }
 function stopRing() {
+  document.body.classList.remove('flash');
   if (!ringOsc) return;
   ringOsc[0].stop(); ringOsc[1].stop(); ringOsc[2].disconnect();
   ringOsc = null;
@@ -380,4 +452,6 @@ $('forgetBtn').onclick = () => {
   show('pair');
 };
 
+renderMissed();
 connect();
+updateActivate();

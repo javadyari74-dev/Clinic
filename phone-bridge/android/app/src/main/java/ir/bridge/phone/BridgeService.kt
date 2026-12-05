@@ -28,6 +28,8 @@ class BridgeService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var multicastLock: WifiManager.MulticastLock? = null
+    private var mdns: Mdns? = null
+    private var lastUpnp = 0L
     private var gateway: Upnp.Gateway? = null
     private var mappedPort = 0
     private var netCallback: ConnectivityManager.NetworkCallback? = null
@@ -51,12 +53,14 @@ class BridgeService : Service() {
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PhoneBridge:server").apply { acquire() }
         val wm = applicationContext.getSystemService(WifiManager::class.java)
         wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "PhoneBridge:wifi").apply { acquire() }
-        multicastLock = wm.createMulticastLock("PhoneBridge:ssdp").apply { setReferenceCounted(false) }
+        // Held for the whole run: mDNS ("phonebridge.local") and UPnP discovery both need multicast.
+        multicastLock = wm.createMulticastLock("PhoneBridge:mdns").apply { setReferenceCounted(false); acquire() }
+        mdns = Mdns(app.prefs.httpsPort)
 
         val ex = Executors.newSingleThreadScheduledExecutor()
         exec = ex
         ex.execute { startServers() }
-        ex.scheduleWithFixedDelay({ safe { refreshNetwork(forceDiscover = false) } }, 1, 120, TimeUnit.SECONDS)
+        ex.scheduleWithFixedDelay({ safe { refreshNetwork(forceDiscover = false) } }, 1, 15, TimeUnit.SECONDS)
         ex.scheduleWithFixedDelay({ safe { app.hub.reap() } }, 20, 20, TimeUnit.SECONDS)
 
         val cm = getSystemService(ConnectivityManager::class.java)
@@ -87,6 +91,7 @@ class BridgeService : Service() {
     private fun currentNames(): Set<String> {
         val st = app.status
         return buildSet {
+            add(Mdns.FQDN)
             addAll(Net.localIpv4())
             st.externalIp?.let { add(it) }
             app.prefs.ddnsHost.takeIf { it.isNotBlank() }?.let { add(it) }
@@ -96,13 +101,24 @@ class BridgeService : Service() {
     private fun refreshNetwork(forceDiscover: Boolean) {
         val st = app.status
         val prefs = app.prefs
-        st.lanIps = Net.localIpv4()
+        val ips = Net.localIpv4()
+        val ipsChanged = ips != st.lanIps
+        st.lanIps = ips
+        // Hotspot on/off does not trigger network callbacks, so this runs every 15 s and reacts to IP changes.
+        if (ipsChanged || forceDiscover) mdns?.update(ips)
+
+        if (prefs.localOnly) {
+            // Offline mode: never touch the router or the internet.
+            st.routerFound = null; st.portMapped = false; st.externalIp = null; st.ddnsResult = null
+            if (ipsChanged || forceDiscover) app.certs.ensureNames(currentNames())
+            st.changed()
+            return
+        }
+        if (!forceDiscover && !ipsChanged && System.currentTimeMillis() - lastUpnp < 120_000) return
+        lastUpnp = System.currentTimeMillis()
 
         if (prefs.upnpEnabled) {
-            if (gateway == null || forceDiscover) {
-                multicastLock?.acquire()
-                try { gateway = Upnp.discover() } finally { multicastLock?.release() }
-            }
+            if (gateway == null || forceDiscover) gateway = Upnp.discover()
             val gw = gateway
             st.routerFound = gw != null
             if (gw != null) {
@@ -165,6 +181,8 @@ class BridgeService : Service() {
         exec?.shutdown()
         exec = null
         server?.stop(); caServer?.stop()
+        mdns?.close()
+        multicastLock?.takeIf { it.isHeld }?.release()
         wakeLock?.takeIf { it.isHeld }?.release()
         wifiLock?.takeIf { it.isHeld }?.release()
         app.status.serverRunning = false

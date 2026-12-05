@@ -68,6 +68,7 @@ class Hub(private val app: BridgeApp) {
         }
 
         private fun handleAuth(msg: JSONObject) {
+            if (app.prefs.localOnly && !Net.isLanClient(ip)) { closeQuietly("local only"); return }
             val (fails, since) = failedAuth[ip] ?: (0 to 0L)
             if (fails >= 10 && System.currentTimeMillis() - since < 15 * 60_000) { closeQuietly("locked"); return }
             val key = msg.optString("k")
@@ -129,6 +130,9 @@ class BridgeServer(private val app: BridgeApp, port: Int) : NanoWSD(port) {
     override fun openWebSocket(handshake: IHTTPSession): WebSocket = app.hub.Client(handshake)
 
     override fun serveHttp(session: IHTTPSession): Response {
+        if (app.prefs.localOnly && !Net.isLanClient(session.headers["remote-addr"])) {
+            return newFixedLengthResponse(Response.Status.FORBIDDEN, MIME_PLAINTEXT, "local network only")
+        }
         var path = session.uri.substringBefore('?')
         if (path == "/") path = "/index.html"
         if (path == "/ca.crt") return caResponse(app)
@@ -180,7 +184,7 @@ class CaServer(private val app: BridgeApp, port: Int) : NanoHTTPD(port) {
 <p>۱. <a href="/ca.crt">این گواهی را دانلود کنید</a> و «Allow» را بزنید.</p>
 <p>۲. Settings ← General ← VPN &amp; Device Management ← PhoneBridge ← Install</p>
 <p>۳. Settings ← General ← About ← Certificate Trust Settings ← روشن کردن PhoneBridge</p>
-<p>۴. حالا لینک اتصال را که در برنامهٔ اندروید هست (QR) باز کنید.</p>
+<p>۴. حالا QR داخل برنامهٔ اندروید را اسکن کنید (نشانی: https://${Mdns.FQDN}:${app.prefs.httpsPort}/).</p>
 <p style="color:#666">اثر انگشت گواهی: ${app.certs.caFingerprint}<br>آدرس امن: https://$host:${app.prefs.httpsPort}/</p>
 </body></html>"""
         return newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8", html)

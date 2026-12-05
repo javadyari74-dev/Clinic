@@ -25,7 +25,7 @@ class BridgeApp : Application() {
         calls = CallManager(this)
         audio = AudioBridge(this)
         sms = SmsHelper(this)
-        push = WebPush(prefs)
+        push = WebPush(prefs) { !prefs.localOnly }
 
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CH_SERVICE, "سرویس پل", NotificationManager.IMPORTANCE_LOW))
@@ -38,6 +38,7 @@ class BridgeApp : Application() {
         .put("vapid", push.publicKey)
         .put("version", packageManager.getPackageInfo(packageName, 0).versionName)
         .put("phone", android.os.Build.MODEL)
+        .put("localOnly", prefs.localOnly)
 
     fun foregroundForCall(on: Boolean) { BridgeService.instance?.setCallMode(on) }
 

@@ -36,7 +36,7 @@ interface PushStore {
     fun removePushSubscription(endpoint: String)
 }
 
-class WebPush(private val prefs: PushStore) {
+class WebPush(private val prefs: PushStore, private val enabled: () -> Boolean = { true }) {
     private val rnd = SecureRandom()
 
     private val vapid: Pair<PrivateKey, ByteArray> by lazy {
@@ -56,6 +56,7 @@ class WebPush(private val prefs: PushStore) {
     val publicKey: String get() = b64(vapid.second)
 
     fun sendToAll(payload: JSONObject, urgent: Boolean) {
+        if (!enabled()) return
         for (sub in prefs.pushSubscriptions) {
             Thread {
                 try {

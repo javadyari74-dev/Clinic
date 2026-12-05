@@ -84,6 +84,7 @@ class CallManager(private val app: BridgeApp) {
                 app.audio.stop()
                 if (remote) service?.setAudioRoute(CallAudioState.ROUTE_EARPIECE)
                 if (!wasAnswered && c.details.callDirection == Call.Details.DIRECTION_INCOMING) {
+                    app.hub.broadcast(JSONObject().put("t", "missed").put("number", number(c)).put("name", contactName(c) ?: "").put("date", System.currentTimeMillis()))
                     app.push.sendToAll(
                         JSONObject().put("type", "missed").put("title", "تماس از دست رفته")
                             .put("body", displayName(c)).put("tag", "call"), false
