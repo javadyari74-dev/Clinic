@@ -58,6 +58,11 @@ class Prefs(ctx: Context) : PushStore {
         get() = sp.getInt("audio_source", 6) // VOICE_RECOGNITION
         set(v) = sp.edit().putInt("audio_source", v).apply()
 
+    /** Routing mode of the call audio bridge, see [AudioBridge.Mode]. */
+    var audioMode: Int
+        get() = sp.getInt("audio_mode", 1)
+        set(v) = sp.edit().putInt("audio_mode", v).apply()
+
     /** 0..100: how much the Android microphone is turned down while the iPhone user is talking. */
     var duckPercent: Int
         get() = sp.getInt("duck", 80)

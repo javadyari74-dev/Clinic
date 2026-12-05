@@ -163,8 +163,7 @@ class CallManager(private val app: BridgeApp) {
     }
 
     private fun startBridge() {
-        service?.setAudioRoute(CallAudioState.ROUTE_SPEAKER)
-        app.audio.start()
+        app.audio.start() // also routes the call (speaker or earpiece) for the chosen audio mode
     }
 
     fun currentStateMessage(): JSONObject? {

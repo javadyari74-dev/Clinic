@@ -52,19 +52,23 @@ class MainActivity : Activity() {
         col.addView(section("۱. راه‌اندازی"))
         checklist = Ui.text(this, size = 15f)
         col.addView(checklist)
+        col.addView(Ui.button(this, "⚡ راه‌اندازی خودکار (همهٔ مراحل پشت سر هم)", Ui.GREEN) { startWizard() })
+        col.addView(Ui.text(this, "یا مرحله به مرحله:", 13f, color = Color.GRAY))
         col.addView(Ui.button(this, "دادن دسترسی‌ها") { requestPermissions(perms, 1) })
         col.addView(Ui.button(this, "برنامهٔ تلفن پیش‌فرض شود") {
             val rm = getSystemService(RoleManager::class.java)
             startActivityForResult(rm.createRequestRoleIntent(RoleManager.ROLE_DIALER), 2)
         })
         col.addView(Ui.button(this, "روشن کردن سرویس دسترسی‌پذیری (برای صدای تماس)") {
-            Toast.makeText(this, "«پل تلفن — میکروفون حین تماس» را روشن کنید. اگر خاکستری بود: اطلاعات برنامه ← ⋮ ← Allow restricted settings", Toast.LENGTH_LONG).show()
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            openAccessibility()
+        })
+        col.addView(Ui.button(this, "اگر چیزی خاکستری/رد شد: اطلاعات برنامه (⋮ ← Allow restricted settings)") {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
         })
         col.addView(Ui.button(this, "معاف از بهینه‌سازی باتری") {
             startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
         })
-        col.addView(Ui.button(this, "روشن کردن سرویس", Ui.GREEN) { BridgeService.start(this, refresh = true) })
+        col.addView(Ui.button(this, "روشن کردن سرویس") { BridgeService.start(this, refresh = true) })
 
         col.addView(section("۲. وضعیت"))
         statusText = Ui.text(this, size = 14f)
@@ -90,6 +94,75 @@ class MainActivity : Activity() {
         addSettings(col)
 
         setContentView(ScrollView(this).apply { addView(col) })
+
+        // Nothing to press once set up: the service starts by itself.
+        if (perms.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }) BridgeService.start(this)
+    }
+
+    // ---------- one-tap setup: opens each system screen in turn ----------
+    private var wizard = false
+    private var awaiting = false
+    private val tried = mutableSetOf<String>()
+
+    private fun startWizard() {
+        wizard = true; tried.clear()
+        nextStep()
+    }
+
+    private fun nextStep() {
+        if (!wizard) return
+        val granted = perms.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+        val dialer = getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_DIALER)
+        val battery = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+        fun step(name: String, done: Boolean, action: () -> Unit): Boolean {
+            if (done || name in tried) return false
+            tried += name; awaiting = true
+            try { action() } catch (e: Exception) { awaiting = false; return false }
+            return true
+        }
+        if (step("perms", granted) { requestPermissions(perms, 1) }) return
+        if (step("dialer", dialer) {
+                startActivityForResult(getSystemService(RoleManager::class.java).createRequestRoleIntent(RoleManager.ROLE_DIALER), 2)
+            }) return
+        if (step("battery", battery) {
+                startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+            }) return
+        if (step("a11y", AudioAccessService.running) { openAccessibility() }) return
+
+        wizard = false
+        BridgeService.start(this, refresh = true)
+        val missing = buildList {
+            if (!perms.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }) add("دسترسی‌ها")
+            if (!getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_DIALER)) add("برنامهٔ تلفن پیش‌فرض")
+            if (!AudioAccessService.running) add("سرویس دسترسی‌پذیری")
+        }
+        if (missing.isEmpty()) {
+            Toast.makeText(this, "✅ همه‌چیز آماده است", Toast.LENGTH_LONG).show()
+        } else {
+            android.app.AlertDialog.Builder(this)
+                .setTitle("چند مرحله انجام نشد")
+                .setMessage(
+                    "انجام نشد: ${missing.joinToString("، ")}\n\n" +
+                    "اگر گوشی سامسونگ است: تنظیمات ← امنیت و حریم خصوصی ← «مسدودکنندهٔ خودکار» را خاموش کنید.\n" +
+                    "سپس در اطلاعات برنامه، منوی ⋮ ← «اجازه دادن به تنظیمات محدودشده» را بزنید و دوباره «راه‌اندازی خودکار» را بزنید."
+                )
+                .setPositiveButton("اطلاعات برنامه") { _, _ ->
+                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                }
+                .setNegativeButton("بستن", null)
+                .show()
+        }
+    }
+
+    /** Opens our own switch in Accessibility settings directly where the phone supports it. */
+    private fun openAccessibility() {
+        Toast.makeText(this, "«پل تلفن — میکروفون حین تماس» را روشن کنید و تأیید را بزنید، سپس برگردید.", Toast.LENGTH_LONG).show()
+        val component = android.content.ComponentName(this, AudioAccessService::class.java).flattenToString()
+        try {
+            startActivity(Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS").putExtra(Intent.EXTRA_COMPONENT_NAME, component))
+        } catch (e: Exception) {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
     }
 
     private fun section(t: String) = Ui.text(this, t, 19f, bold = true, color = Ui.BLUE).apply { setPadding(0, Ui.dp(context, 22), 0, Ui.dp(context, 4)) }
@@ -115,7 +188,10 @@ class MainActivity : Activity() {
         col.addView(upnp)
 
         col.addView(Ui.text(this, "منبع صدای میکروفون حین تماس (اگر طرف مقابل شنیده نشد عوض کنید):", 14f))
-        val sources = listOf(6 to "VOICE_RECOGNITION (پیش‌فرض)", 1 to "MIC", 7 to "VOICE_COMMUNICATION", 5 to "CAMCORDER", 9 to "UNPROCESSED")
+        val sources = listOf(
+            6 to "VOICE_RECOGNITION (پیش‌فرض)", 1 to "MIC", 7 to "VOICE_COMMUNICATION", 5 to "CAMCORDER", 9 to "UNPROCESSED",
+            4 to "VOICE_CALL (صدای مستقیم تماس، روی برخی گوشی‌ها)", 3 to "VOICE_DOWNLINK (فقط صدای مخاطب، روی برخی گوشی‌ها)",
+        )
         val spinner = Spinner(this).apply {
             adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, sources.map { it.second })
             setSelection(sources.indexOfFirst { it.first == p.audioSource }.coerceAtLeast(0))
@@ -156,6 +232,8 @@ class MainActivity : Activity() {
         super.onResume()
         app.status.addListener(listener)
         render()
+        // Returning from a system screen opened by the setup wizard: continue with the next step.
+        if (wizard && awaiting) { awaiting = false; window.decorView.postDelayed({ nextStep() }, 500) }
     }
 
     override fun onPause() { app.status.removeListener(listener); super.onPause() }

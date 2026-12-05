@@ -43,6 +43,11 @@
   .bubble small { display:block; color:#cbd5e1; font-size:11px; margin-top:4px; }
   .warn { background:#78350f; border-radius:12px; padding:10px 12px; margin-bottom:12px; font-size:14px; }
   .hidden { display:none !important; }
+  .meter { display:flex; align-items:center; gap:8px; margin:8px 0; font-size:13px; color:var(--muted); }
+  .meter span { width:150px; flex:none; }
+  .meter i { flex:1; height:10px; background:var(--line); border-radius:5px; overflow:hidden; direction:ltr; }
+  .meter b { display:block; height:100%; width:0; background:var(--green); transition:width .2s; }
+  select { width:100%; background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:10px; padding:12px; font-size:15px; margin-top:8px; font-family:inherit; }
   .muted { color:var(--muted); font-size:14px; line-height:1.8; }
   #ringing .who { animation:pulse 1s infinite alternate; } @keyframes pulse { to { opacity:.55; } }
   body.flash { animation:flash .8s infinite alternate; } @keyframes flash { to { background:#14532d; } }
@@ -89,6 +94,15 @@
       <div id="remoteCtl" class="hidden">
         <div class="row" style="margin-top:20px"><button class="big gray" id="muteBtn">قطع صدای من</button><button class="big gray" id="keysBtn">صفحه‌کلید</button></div>
         <div class="pad hidden" id="dtmfpad"></div>
+        <div class="card" id="audioPanel" style="margin-top:16px;text-align:right">
+          <b>صدا</b>
+          <div class="meter"><span>میکروفون آیفون</span><i><b id="mMic"></b></i></div>
+          <div class="meter"><span>رسیدن صدای شما به اندروید</span><i><b id="mRx"></b></i></div>
+          <div class="meter"><span>صدای مخاطب در اندروید</span><i><b id="mTx"></b></i></div>
+          <div class="muted" id="outInfo"></div>
+          <label class="muted" for="modeSel">اگر مخاطب صدای شما را نمی‌شنود یا صدا بلند پخش می‌شود، حالت دیگری را انتخاب کنید (بدون قطع تماس):</label>
+          <select id="modeSel"></select>
+        </div>
       </div>
       <button class="big red" id="hangupBtn" style="margin-top:30px">قطع تماس</button>
     </div>

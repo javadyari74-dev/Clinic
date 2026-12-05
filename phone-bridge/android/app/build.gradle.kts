@@ -11,8 +11,8 @@ android {
         applicationId = "ir.bridge.phone"
         minSdk = 29
         targetSdk = 34
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
     }
 
     // Builds use the standard Android debug key, which is never committed to the repository.

@@ -86,6 +86,7 @@ function onMessage(m) {
     case 'sms_list': setSmsList(m.items); break;
     case 'sms_status': if (!m.ok) alert('ارسال پیامک ناموفق بود'); break;
     case 'audio_warning': warn(m.message); break;
+    case 'audio_stats': onStats(m); break;
     case 'push_ok': $('pushState').textContent = '✅ اعلان‌ها روشن است.'; break;
     case 'error': warn(m.message); break;
   }
@@ -236,7 +237,10 @@ async function startAudio() {
     const src = (micSrc = ctx.createMediaStreamSource(mic));
     capNode = new AudioWorkletNode(ctx, 'capture');
     capNode.port.onmessage = (e) => {
-      if (!audioOn || muted || !ws || ws.readyState !== 1) return;
+      if (!audioOn) return;
+      let pk = 0; for (const v of e.data) { const a = v < 0 ? -v : v; if (a > pk) pk = a; }
+      if (pk > micPeak) micPeak = pk;
+      if (muted || !ws || ws.readyState !== 1) return;
       ws.send(ulawEncode(e.data));
     };
     src.connect(capNode);
@@ -294,6 +298,24 @@ function stopRing() {
   ringOsc[0].stop(); ringOsc[1].stop(); ringOsc[2].disconnect();
   ringOsc = null;
 }
+
+// ---------- audio diagnostics & live routing mode ----------
+let micPeak = 0, modesShown = false;
+const pct = (peak) => Math.min(100, Math.round((Math.log10(1 + peak) / Math.log10(32768)) * 100));
+function onStats(m) {
+  $('mMic').style.width = pct(micPeak) + '%'; micPeak = 0;
+  $('mRx').style.width = (m.rxFrames > 0 ? pct(m.rxPeak) : 0) + '%';
+  $('mTx').style.width = pct(m.txPeak) + '%';
+  $('outInfo').textContent = 'خروجی صدای شما روی اندروید: ' + (m.out || '—') + (m.rxFrames === 0 ? ' — ⚠️ هیچ صدایی از آیفون به اندروید نمی‌رسد' : '');
+  const sel = $('modeSel');
+  if (!modesShown && m.modes) {
+    sel.innerHTML = '';
+    for (const md of m.modes) { const o = document.createElement('option'); o.value = md.id; o.textContent = md.id + '. ' + md.label; sel.appendChild(o); }
+    modesShown = true;
+  }
+  if (document.activeElement !== sel) sel.value = String(m.mode);
+}
+$('modeSel').onchange = () => send({ t: 'audio_mode', mode: Number($('modeSel').value) });
 
 // G.711 mu-law, matching the Android side.
 function ulawEncode(pcm) {

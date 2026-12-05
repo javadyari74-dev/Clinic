@@ -96,6 +96,7 @@ class Hub(private val app: BridgeApp) {
                 "take" -> { audioClient = this; app.calls.takeOver() }
                 "dial" -> { audioClient = this; app.calls.dial(msg.getString("n")) }
                 "dtmf" -> app.calls.dtmf(msg.getString("d").first())
+                "audio_mode" -> app.audio.setMode(msg.getInt("mode"))
                 "sms_send" -> app.sms.send(msg.getString("to"), msg.getString("body"), msg.optString("id"))
                 "sms_list" -> trySend(app.sms.recent(msg.optInt("limit", 300)).toString())
                 "push_sub" -> {
