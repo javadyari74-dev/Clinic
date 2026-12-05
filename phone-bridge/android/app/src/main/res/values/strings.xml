@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">پل تلفن</string>
+    <string name="dialer_label">شماره‌گیر پل تلفن</string>
+    <string name="a11y_label">پل تلفن — میکروفون حین تماس</string>
+    <string name="a11y_desc">این سرویس فقط برای این است که اندروید اجازه دهد برنامه حین تماس از میکروفون استفاده کند و صدای تماس را به آیفون شما برساند. هیچ محتوایی از صفحه خوانده نمی‌شود.</string>
+</resources>

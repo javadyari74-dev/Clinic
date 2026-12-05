@@ -1,0 +1,30 @@
+name: phone-bridge-apk
+
+on:
+  push:
+    paths:
+      - "phone-bridge/**"
+      - ".github/workflows/phone-bridge-apk.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: phone-bridge/android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - name: Unit tests
+        run: ./gradlew testDebugUnitTest --console=plain
+      - name: Build APK
+        run: ./gradlew assembleDebug --console=plain
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PhoneBridge-apk
+          path: phone-bridge/android/app/build/outputs/apk/debug/app-debug.apk
