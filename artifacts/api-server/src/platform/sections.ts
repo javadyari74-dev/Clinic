@@ -24,6 +24,8 @@ export const FIELD_TYPES = [
   "service",
   "staff",
   "payment",
+  "product",
+  "appointment",
 ] as const;
 
 /** روش‌های پرداخت صندوق (همان صفحهٔ صندوق) */
@@ -50,6 +52,8 @@ export interface SectionField {
   help: string;
   unit: string;
   reminder: FieldReminder | null;
+  /** فیلد «خدمت»: چند خدمت در یک رکورد */
+  multiple?: boolean;
 }
 
 export type PatientLink = "none" | "optional" | "required";
@@ -209,9 +213,16 @@ export function normalizeSection(input: Record<string, unknown>, existing?: Cust
       options,
       help: str(f.help, 120),
       unit: type === "number" ? str(f.unit, 15) : "",
+      multiple: type === "service" ? Boolean(f.multiple) : false,
       reminder,
     };
   });
+  for (const t of ["product", "appointment"] as const) {
+    if (fields.filter((f) => f.type === t).length > 1) throw new Error(`هر بخش فقط یک فیلد «${t === "product" ? "کالا از انبار" : "نوبت بعدی"}» می‌تواند داشته باشد`);
+  }
+  if (fields.some((f) => f.type === "appointment") && patientLink === "none") {
+    throw new Error("فیلد «نوبت بعدی» فقط در بخشی که به بیمار وصل است کار می‌کند");
+  }
   const payments = fields.filter((f) => f.type === "payment");
   if (payments.length > 1) throw new Error("هر بخش فقط یک فیلد «پرداخت» می‌تواند داشته باشد");
   if (payments.length === 1) {
@@ -292,6 +303,15 @@ const toLatinDigits = (s: string) =>
   s.replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
 
 /** Checks a record's values against the section's fields; returns the tidy object. Throws a Persian Error. */
+function serviceItem(f: SectionField, x: unknown): { id: number; price: number | null } | null {
+  const o = (typeof x === "object" && x !== null ? x : { id: x }) as Record<string, unknown>;
+  const id = Math.round(Number(o.id));
+  if (!(id > 0)) return null;
+  const priceRaw = o.price === undefined || o.price === null || o.price === "" ? null : Number(toLatinDigits(String(o.price)).replace(/[,٬\s]/g, ""));
+  if (priceRaw !== null && (!Number.isFinite(priceRaw) || priceRaw < 0)) throw new Error(`«${f.label}»: قیمت درست نیست`);
+  return { id, price: priceRaw === null ? null : Math.round(priceRaw) };
+}
+
 export function normalizeValues(section: CustomSection, raw: unknown): Record<string, unknown> {
   const input = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
   const out: Record<string, unknown> = {};
@@ -348,6 +368,12 @@ export function normalizeValues(section: CustomSection, raw: unknown): Record<st
         out[f.key] = v === true || v === "true" || v === 1;
         break;
       case "service": {
+        if (f.multiple) {
+          const items = (Array.isArray(v) ? v : [v]).slice(0, 20).map((x) => serviceItem(f, x)).filter((x): x is { id: number; price: number | null } => x !== null);
+          if (items.length === 0 && f.required) throw new Error(`«${f.label}» را انتخاب کنید`);
+          if (items.length) out[f.key] = items;
+          break;
+        }
         // {id, price}؛ نام و قیمت پیش‌فرض را مسیر ثبت از جدول خدمات می‌خواند
         const o = (typeof v === "object" ? v : { id: v }) as Record<string, unknown>;
         const id = Math.round(Number(o.id));
@@ -368,6 +394,37 @@ export function normalizeValues(section: CustomSection, raw: unknown): Record<st
           break;
         }
         out[f.key] = { id };
+        break;
+      }
+      case "product": {
+        // [{id, qty}]؛ با ذخیره از موجودی انبار کم می‌شود
+        const seen = new Map<number, number>();
+        for (const x of (Array.isArray(v) ? v : [v]).slice(0, 30)) {
+          const o = (x ?? {}) as Record<string, unknown>;
+          const id = Math.round(Number(o.id));
+          const qty = Math.round(Number(toLatinDigits(String(o.qty ?? 1))));
+          if (!(id > 0)) continue;
+          if (!Number.isFinite(qty) || qty < 1 || qty > 100000) throw new Error(`«${f.label}»: تعداد درست نیست`);
+          seen.set(id, (seen.get(id) ?? 0) + qty);
+        }
+        if (seen.size === 0 && f.required) throw new Error(`«${f.label}» را پر کنید`);
+        if (seen.size) out[f.key] = [...seen].map(([id, qty]) => ({ id, qty }));
+        break;
+      }
+      case "appointment": {
+        // {record, date, time, serviceId, staffId}؛ با ذخیره در «نوبت‌ها» ثبت می‌شود
+        const o = (typeof v === "object" ? v : {}) as Record<string, unknown>;
+        if (!o.record) {
+          if (f.required) throw new Error(`«${f.label}» را ثبت کنید`);
+          break;
+        }
+        const date = String(o.date ?? "");
+        const time = toLatinDigits(String(o.time ?? ""));
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error(`«${f.label}»: تاریخ نوبت را انتخاب کنید`);
+        if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) throw new Error(`«${f.label}»: ساعت نوبت درست نیست`);
+        const serviceId = Math.round(Number(o.serviceId));
+        const staffId = Math.round(Number(o.staffId));
+        out[f.key] = { record: true, date, time, serviceId: serviceId > 0 ? serviceId : null, staffId: staffId > 0 ? staffId : null };
         break;
       }
       case "payment": {
@@ -401,6 +458,16 @@ const METHOD_LABELS: Record<string, string> = { cash: "نقد", card: "کارت"
 export function valueText(f: SectionField, v: unknown): string {
   if (v === undefined || v === null || v === "") return "";
   if (f.type === "checkbox") return v ? "بله" : "خیر";
+  if (f.type === "service" && Array.isArray(v)) {
+    return (v as { name?: string; price?: number | null }[]).map((o) => `${o.name ?? ""}${o.price != null ? ` (${o.price.toLocaleString("en-US")})` : ""}`).join("، ");
+  }
+  if (f.type === "product") {
+    return (Array.isArray(v) ? (v as { name?: string; qty: number; unit?: string | null }[]) : []).map((o) => `${o.name ?? ""} × ${o.qty}${o.unit ? ` ${o.unit}` : ""}`).join("، ");
+  }
+  if (f.type === "appointment") {
+    const o = (v ?? {}) as { date?: string; time?: string; serviceName?: string; code?: string };
+    return [o.date, o.time, o.serviceName, o.code].filter(Boolean).join(" — ");
+  }
   if (f.type === "service" || f.type === "staff" || f.type === "payment") {
     const o = (v ?? {}) as { name?: string; price?: number | null; amount?: number; method?: string };
     if (f.type === "service") return [o.name ?? "", o.price != null ? `${o.price.toLocaleString("en-US")} تومان` : ""].filter(Boolean).join(" — ");
@@ -428,15 +495,17 @@ export const SECTION_TEMPLATES: SectionTemplate[] = [
     id: "service_visit",
     name: "خدمات ویژه با پرداخت",
     icon: "sparkles",
-    description: "انتخاب مراجع، خدمت، قیمت و پزشک؛ پرداخت مستقیم در صندوق ثبت می‌شود",
+    description: "مراجع، خدمات و قیمت، پزشک، مواد مصرفی انبار، پرداخت در صندوق و نوبت بعدی",
     patientLink: "required",
     fields: [
-      { label: "خدمت", type: "service", required: true },
+      { label: "خدمات", type: "service", required: true, multiple: true },
       { label: "انجام‌دهنده", type: "staff" },
       { label: "ناحیه", type: "text" },
+      { label: "مواد مصرفی", type: "product", showInList: false },
       { label: "عکس", type: "photo", showInList: false },
       { label: "توضیحات", type: "textarea", showInList: false },
       { label: "پرداخت", type: "payment" },
+      { label: "نوبت بعدی", type: "appointment", showInList: false },
     ],
   },
   {

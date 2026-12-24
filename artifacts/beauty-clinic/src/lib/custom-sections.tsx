@@ -8,7 +8,7 @@ import { API_BASE } from "@/hooks/use-platform";
 
 export type FieldType =
   | "text" | "textarea" | "number" | "money" | "date" | "select" | "multiselect" | "checkbox" | "photo" | "phone"
-  | "service" | "staff" | "payment";
+  | "service" | "staff" | "payment" | "product" | "appointment";
 
 export interface FieldReminder {
   enabled: boolean;
@@ -27,6 +27,8 @@ export interface SectionField {
   help: string;
   unit: string;
   reminder: FieldReminder | null;
+  /** فیلد «خدمت»: چند خدمت در یک رکورد */
+  multiple?: boolean;
 }
 
 export type PatientLink = "none" | "optional" | "required";
@@ -71,12 +73,25 @@ export const FIELD_TYPE_LABELS: Record<FieldType, string> = {
   service: "خدمت (از فهرست خدمات)",
   staff: "کارمند / پزشک",
   payment: "پرداخت (ثبت در صندوق)",
+  product: "کالا از انبار (کم شدن موجودی)",
+  appointment: "نوبت بعدی (ثبت در نوبت‌ها)",
 };
 
 export const PAYMENT_METHOD_LABELS: Record<string, string> = { cash: "نقد", card: "کارت", transfer: "کارت به کارت", insurance: "بیمه" };
 
 export interface LinkedService { id: number; name?: string; price?: number | null }
 export interface LinkedPayment { amount: number; method: string; paymentId?: number; appointmentId?: number; record?: boolean }
+export interface LinkedProduct { id: number; qty: number; name?: string; unit?: string | null }
+export interface LinkedAppointment {
+  record?: boolean; date: string; time: string; serviceId: number | null; staffId: number | null;
+  appointmentId?: number; code?: string | null; serviceName?: string; staffName?: string | null;
+}
+
+/** Services chosen in a service field (one or several). */
+export function servicesOf(v: unknown): LinkedService[] {
+  if (!v) return [];
+  return (Array.isArray(v) ? v : [v]) as LinkedService[];
+}
 
 export const SECTION_ICON_MAP: Record<string, React.ElementType> = {
   clipboard: ClipboardList,
@@ -131,9 +146,16 @@ export function valueText(f: SectionField, v: unknown): string {
       return Array.isArray(v) && v.length ? `${faDigits(String(v.length))} عکس` : "";
     case "phone":
       return faDigits(String(v));
-    case "service": {
-      const o = v as LinkedService;
-      return [o.name ?? "", o.price != null ? `${faDigits(Number(o.price).toLocaleString("en-US"))} تومان` : ""].filter(Boolean).join(" — ");
+    case "service":
+      return servicesOf(v)
+        .map((o) => [o.name ?? "", o.price != null ? `${faDigits(Number(o.price).toLocaleString("en-US"))} تومان` : ""].filter(Boolean).join(" — "))
+        .join("، ");
+    case "product":
+      return (Array.isArray(v) ? (v as LinkedProduct[]) : []).map((o) => `${o.name ?? ""} × ${faDigits(String(o.qty))}${o.unit ? ` ${o.unit}` : ""}`).join("، ");
+    case "appointment": {
+      const o = v as LinkedAppointment;
+      if (!o.appointmentId) return "";
+      return [`${shamsi(o.date)} ساعت ${faDigits(o.time)}`, o.serviceName, o.staffName].filter(Boolean).join(" — ");
     }
     case "staff":
       return (v as { name?: string }).name ?? "";

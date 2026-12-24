@@ -265,61 +265,100 @@ describe("custom sections", () => {
   });
 });
 
-describe("sections linked to services, staff and صندوق", () => {
-  it("records a service payment in صندوق from a section and keeps it on edit", async () => {
+describe("sections linked to services, staff, stock, appointments and صندوق", () => {
+  const db = async () => ({ ...(await import("@workspace/db")), ...(await import("drizzle-orm")) });
+  const inClinic = <T,>(fn: () => Promise<T>) => tenantsMod.withClinic(tenantId, fn);
+
+  it("records services, uses stock, books the next visit and pays in صندوق", async () => {
     const tpl = (await api("GET", "/platform-admin/sections", undefined, admin)).body.templates.find((t: any) => t.id === "service_visit");
     // پرداخت بدون خدمت / بخش بدون بیمار پذیرفته نیست
     expect((await api("POST", "/platform-admin/sections", { ...tpl, fields: tpl.fields.filter((f: any) => f.type !== "service") }, admin)).status).toBe(400);
     expect((await api("POST", "/platform-admin/sections", { ...tpl, patientLink: "none" }, admin)).status).toBe(400);
     const sec = (await api("POST", "/platform-admin/sections", tpl, admin)).body;
     const fk = (type: string) => sec.fields.find((f: any) => f.type === type).key;
-    const svc = (await api("POST", "/services", { name: "مزوتراپی", price: 1_500_000 }, clinic.token)).body;
+    expect(sec.fields.find((f: any) => f.type === "service").multiple).toBe(true);
+    const meso = (await api("POST", "/services", { name: "مزوتراپی", price: 1_500_000 }, clinic.token)).body;
+    const mole = (await api("POST", "/services", { name: "برداشتن خال", price: 800_000 }, clinic.token)).body;
     const doc = (await api("POST", "/staff", { name: "دکتر یاری" }, clinic.token)).body;
+    const serum = (await api("POST", "/inventory", { name: "سرم", unit: "ویال", quantity: 5 }, clinic.token)).body;
     const opts = await api("GET", `/custom-sections/${sec.key}/options`, undefined, clinic.token);
-    expect(opts.body.services.map((s: any) => s.name)).toContain("مزوتراپی");
+    expect(opts.body.services.map((s: any) => s.name)).toEqual(expect.arrayContaining(["مزوتراپی", "برداشتن خال"]));
     expect(opts.body.staff.map((s: any) => s.name)).toContain("دکتر یاری");
-    expect(opts.body.canPay).toBe(true);
+    expect(opts.body.products.map((s: any) => s.name)).toContain("سرم");
+    expect(opts.body).toMatchObject({ canPay: true, canBook: true, inventory: true });
 
     const url = `/custom-sections/${sec.key}/records`;
-    const too = await api("POST", url, { patientId, data: { [fk("service")]: { id: svc.id }, [fk("payment")]: { record: true, amount: 2_000_000, method: "card" } } }, clinic.token);
-    expect(too.status).toBe(400);
+    const services = [{ id: meso.id, price: "1,200,000" }, { id: mole.id }];
+    // بیشتر از جمع خدمات / بیشتر از موجودی انبار
+    expect((await api("POST", url, { patientId, data: { [fk("service")]: services, [fk("payment")]: { record: true, amount: 3_000_000, method: "card" } } }, clinic.token)).status).toBe(400);
+    const noStock = await api("POST", url, { patientId, data: { [fk("service")]: services, [fk("product")]: [{ id: serum.id, qty: 9 }] } }, clinic.token);
+    expect(noStock.status).toBe(400);
+    expect(noStock.body.message).toContain("موجودی");
+
+    const tomorrow = await tomorrowTehran();
     const rec = await api("POST", url, {
       patientId,
-      data: { [fk("service")]: { id: svc.id, price: "1,200,000" }, [fk("staff")]: { id: doc.id }, [fk("payment")]: { record: true, amount: 1_000_000, method: "card" } },
+      data: {
+        [fk("service")]: services, [fk("staff")]: { id: doc.id }, [fk("product")]: [{ id: serum.id, qty: 2 }],
+        [fk("payment")]: { record: true, amount: 1_500_000, method: "card" },
+        [fk("appointment")]: { record: true, date: tomorrow, time: "10:30" },
+      },
     }, clinic.token);
     expect(rec.status).toBe(201);
-    expect(rec.body.data[fk("service")]).toEqual({ id: svc.id, name: "مزوتراپی", price: 1_200_000 });
-    expect(rec.body.data[fk("staff")]).toEqual({ id: doc.id, name: "دکتر یاری" });
+    expect(rec.body.data[fk("service")]).toEqual([{ id: meso.id, name: "مزوتراپی", price: 1_200_000 }, { id: mole.id, name: "برداشتن خال", price: 800_000 }]);
+    expect(rec.body.data[fk("product")]).toEqual([{ id: serum.id, name: "سرم", unit: "ویال", qty: 2 }]);
     const pay = rec.body.data[fk("payment")];
-    expect(pay).toMatchObject({ amount: 1_000_000, method: "card" });
-    expect(pay.paymentId).toBeGreaterThan(0);
+    expect(pay).toMatchObject({ amount: 1_500_000, method: "card" });
+    expect(pay.paymentIds).toHaveLength(2);
+    const next = rec.body.data[fk("appointment")];
+    expect(next).toMatchObject({ date: tomorrow, time: "10:30", serviceName: "مزوتراپی", staffName: "دکتر یاری" });
 
-    // در صندوق: پرداخت با نام بیمار و خدمت؛ نوبت تکمیل‌شده با همان پزشک و قیمت
+    // صندوق: مبلغ به ترتیب بین خدمات پخش شده (۱٫۲ میلیون + ۳۰۰ هزار، مانده بدهی)
     const payments = (await api("GET", "/payments", undefined, clinic.token)).body;
-    const row = (Array.isArray(payments) ? payments : payments.data).find((p: any) => p.id === pay.paymentId);
-    expect(row).toMatchObject({ amount: 1_000_000, originalAmount: 1_200_000, serviceName: "مزوتراپی", patientName: "سارا رضایی" });
-    const appt = await tenantsMod.withClinic(tenantId, async () => {
-      const { db, appointmentsTable } = await import("@workspace/db");
-      const { eq } = await import("drizzle-orm");
-      return db.select().from(appointmentsTable).where(eq(appointmentsTable.id, pay.appointmentId)).get();
+    const rows = (Array.isArray(payments) ? payments : payments.data).filter((p: any) => pay.paymentIds.includes(p.id));
+    expect(rows.map((r: any) => [r.serviceName, r.amount, r.originalAmount]).sort()).toEqual([["برداشتن خال", 300_000, 800_000], ["مزوتراپی", 1_200_000, 1_200_000]]);
+    const appts = await inClinic(async () => {
+      const { db: d, appointmentsTable, inArray } = await db();
+      return d.select().from(appointmentsTable).where(inArray(appointmentsTable.id, [...pay.appointmentIds, next.appointmentId])).all();
     });
-    expect(appt).toMatchObject({ status: "completed", staffId: doc.id, serviceId: svc.id, patientId });
+    const done = appts.filter((a: any) => pay.appointmentIds.includes(a.id));
+    expect(done.every((a: any) => a.status === "completed" && a.staffId === doc.id && a.scheduledAt > 1e12)).toBe(true);
+    const booked = appts.find((a: any) => a.id === next.appointmentId)!;
+    expect(booked).toMatchObject({ status: "scheduled", serviceId: meso.id, staffId: doc.id });
+    expect(new Date(booked.scheduledAt + 210 * 60000).toISOString().slice(0, 16)).toBe(`${tomorrow}T10:30`);
+    const stock = async () => (await api("GET", "/inventory", undefined, clinic.token)).body.find((i: any) => i.id === serum.id).quantity;
+    expect(await stock()).toBe(3);
 
-    // ویرایش رکورد پرداخت را دوباره ثبت یا عوض نمی‌کند
-    const upd = await api("PUT", `${url}/${rec.body.id}`, { patientId, data: { ...rec.body.data, [fk("payment")]: { record: true, amount: 5, method: "cash" } } }, clinic.token);
+    // ویرایش: پرداخت و نوبت همان می‌مانند؛ انبار به اندازهٔ تفاوت عوض می‌شود
+    const upd = await api("PUT", `${url}/${rec.body.id}`, {
+      patientId,
+      data: { ...rec.body.data, [fk("product")]: [{ id: serum.id, qty: 3 }], [fk("payment")]: { record: true, amount: 5, method: "cash" }, [fk("appointment")]: { record: true, date: tomorrow, time: "18:00" } },
+    }, clinic.token);
     expect(upd.status).toBe(200);
     expect(upd.body.data[fk("payment")]).toEqual(pay);
-    const after = (await api("GET", "/payments", undefined, clinic.token)).body;
-    expect((Array.isArray(after) ? after : after.data).filter((p: any) => p.notes?.includes(sec.name))).toHaveLength(1);
+    expect(upd.body.data[fk("appointment")]).toEqual(next);
+    expect(await stock()).toBe(2);
+    // اگر ثبت نوبت شکست بخورد، انبار برمی‌گردد و چیزی ذخیره نمی‌شود
+    const bad = await api("POST", url, {
+      patientId,
+      data: { [fk("service")]: [{ id: mole.id }], [fk("product")]: [{ id: serum.id, qty: 1 }], [fk("appointment")]: { record: true, date: "2020-01-01", time: "10:00" } },
+    }, clinic.token);
+    expect(bad.status).toBe(400);
+    expect(await stock()).toBe(2);
+    // حذف رکورد: مواد مصرفی به انبار برمی‌گردد
+    expect((await api("DELETE", `${url}/${rec.body.id}`, undefined, clinic.token)).status).toBe(204);
+    expect(await stock()).toBe(5);
 
-    // کارمند بدون دسترسی «صندوق» نمی‌تواند از بخش پرداخت ثبت کند
+    // کارمند بدون دسترسی «صندوق» و «نوبت‌ها» نمی‌تواند پرداخت یا نوبت ثبت کند
     await api("POST", "/users", { username: "assistant", password: "pass1234", role: "staff", permissions: [`cs:${sec.key}`] }, clinic.token);
     const as = (await api("POST", "/auth/login", { clinicCode: clinic.clinic.code, username: "assistant", password: "pass1234" })).body.token;
-    expect((await api("GET", `/custom-sections/${sec.key}/options`, undefined, as)).body.canPay).toBe(false);
-    const denied = await api("POST", url, { patientId, data: { [fk("service")]: { id: svc.id }, [fk("payment")]: { record: true, amount: 100, method: "cash" } } }, as);
+    expect((await api("GET", `/custom-sections/${sec.key}/options`, undefined, as)).body).toMatchObject({ canPay: false, canBook: false });
+    const denied = await api("POST", url, { patientId, data: { [fk("service")]: [{ id: meso.id }], [fk("payment")]: { record: true, amount: 100, method: "cash" } } }, as);
     expect(denied.status).toBe(400);
     expect(denied.body.message).toContain("صندوق");
-    expect((await api("POST", url, { patientId, data: { [fk("service")]: { id: svc.id } } }, as)).status).toBe(201);
+    const deniedAppt = await api("POST", url, { patientId, data: { [fk("service")]: [{ id: meso.id }], [fk("appointment")]: { record: true, date: tomorrow, time: "11:00" } } }, as);
+    expect(deniedAppt.body.message).toContain("نوبت");
+    expect((await api("POST", url, { patientId, data: { [fk("service")]: [{ id: meso.id }] } }, as)).status).toBe(201);
     await api("DELETE", `/platform-admin/sections/${sec.key}`, undefined, admin);
   });
 });

@@ -590,7 +590,22 @@ function FieldEditor({
             <Input value={f.help} onChange={(e) => onChange({ help: e.target.value })} maxLength={120} />
           </div>
           {f.type === "service" && (
-            <p className="rounded-lg bg-muted/60 p-2 text-[11px] text-muted-foreground">فهرست خدمات و قیمت‌ها از صفحهٔ «خدمات» همان مطب خوانده می‌شود؛ قیمت در فرم قابل تغییر است.</p>
+            <div className="space-y-2 rounded-lg bg-muted/60 p-2">
+              <label className="flex items-center gap-2 text-xs"><Switch checked={Boolean(f.multiple)} onCheckedChange={(on) => onChange({ multiple: on })} /> چند خدمت در یک رکورد (جمع مبلغ خودکار)</label>
+              <p className="text-[11px] text-muted-foreground">فهرست خدمات و قیمت‌ها از صفحهٔ «خدمات» همان مطب خوانده می‌شود؛ قیمت در فرم قابل تغییر است.</p>
+            </div>
+          )}
+          {f.type === "product" && (
+            <p className="rounded-lg bg-muted/60 p-2 text-[11px] text-muted-foreground">
+              کالا و تعداد از «انبار» مطب انتخاب می‌شود و با ذخیره، از موجودی کم می‌شود. با ویرایش رکورد فقط تفاوت تعداد اعمال می‌شود و با حذف رکورد به انبار برمی‌گردد.
+              اگر موجودی کافی نباشد، رکورد ذخیره نمی‌شود. (فقط یک فیلد از این نوع در هر بخش)
+            </p>
+          )}
+          {f.type === "appointment" && (
+            <p className="rounded-lg bg-primary/10 p-2 text-[11px]">
+              در فرم، با روشن کردن «ثبت نوبت بعدی»، تاریخ و ساعت انتخاب می‌شود و نوبت مستقیم در صفحهٔ «نوبت‌ها» ثبت و پیامک نوبت برای مراجع فرستاده می‌شود.
+              خدمت و پزشک نوبت به‌طور پیش‌فرض همان‌هایی است که در رکورد انتخاب شده. بخش باید به بیمار وصل باشد.
+            </p>
           )}
           {f.type === "staff" && (
             <p className="rounded-lg bg-muted/60 p-2 text-[11px] text-muted-foreground">از فهرست «کارمندان» همان مطب. اگر فیلد «پرداخت» هم باشد، کمیسیون انجام‌دهنده مثل صندوق حساب می‌شود.</p>
@@ -677,7 +692,7 @@ function FormPreview({ draft }: { draft: Draft }) {
             <div className="grid h-16 w-16 place-items-center rounded-xl border-2 border-dashed text-[10px] text-muted-foreground">عکس</div>
           ) : (
             <div className="flex h-9 items-center rounded-md border bg-background px-3 text-xs text-muted-foreground">
-              {f.type === "select" ? f.options[0] ?? "انتخاب" : f.type === "date" ? "۱۴۰۵/۰۱/۰۱" : f.type === "service" ? "انتخاب خدمت — قیمت" : f.type === "staff" ? "انتخاب کارمند / پزشک" : f.type === "payment" ? "☐ همین الان در صندوق ثبت شود" : f.unit || ""}
+              {f.type === "select" ? f.options[0] ?? "انتخاب" : f.type === "date" ? "۱۴۰۵/۰۱/۰۱" : f.type === "service" ? (f.multiple ? "＋ افزودن خدمت — جمع مبلغ" : "انتخاب خدمت — قیمت") : f.type === "product" ? "＋ افزودن کالا از انبار" : f.type === "appointment" ? "☐ ثبت نوبت بعدی — تاریخ و ساعت" : f.type === "staff" ? "انتخاب کارمند / پزشک" : f.type === "payment" ? "☐ همین الان در صندوق ثبت شود" : f.unit || ""}
             </div>
           )}
           {f.help && <p className="text-[11px] text-muted-foreground">{f.help}</p>}

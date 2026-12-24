@@ -6,7 +6,11 @@ import path from "node:path";
 import crypto from "node:crypto";
 import express, { Router, type IRouter, type Request, type Response } from "express";
 import { and, desc, eq, gte, inArray, like, lte, or, sql } from "drizzle-orm";
-import { appointmentsTable, currentDbPath, currentTenantId, customRecordsTable, db, patientsTable, servicesTable, staffTable } from "@workspace/db";
+import { appointmentsTable, currentDbPath, currentTenantId, customRecordsTable, db, inventoryTable, patientsTable, servicesTable, staffTable } from "@workspace/db";
+import { logActivity } from "../lib/activity";
+import { fireAppointmentSms } from "../lib/sms";
+import { tehranInstant } from "../lib/tehran-time";
+import { effectivePlan } from "./plans";
 import { generateUniqueAppointmentCode } from "../lib/appointment-code";
 import { nextSessionNumber } from "../lib/appointment-details";
 import { recordPayment, sendPaymentError } from "../routes/payments";
@@ -127,16 +131,82 @@ async function checkPatient(section: CustomSection, raw: unknown): Promise<numbe
   return id;
 }
 
-// ── Links to the clinic's own data: services, staff and the cash register ──────────
+// ── Links to the clinic's own data: services, staff, stock, appointments, صندوق ──────
 class SaveError extends Error {}
 
-type LinkedPayment = { amount: number; method: string; paymentId: number; appointmentId: number; paidAt: number };
+type Svc = { id: number; name: string; price: number };
+type Product = { id: number; name: string; unit: string | null; qty: number };
+type LinkedPayment = {
+  amount: number; method: string; paymentId: number; appointmentId: number; paidAt: number;
+  paymentIds?: number[]; appointmentIds?: number[];
+};
+type LinkedAppointment = {
+  date: string; time: string; appointmentId: number; code: string | null; scheduledAt: number;
+  serviceId: number; serviceName: string; staffId: number | null; staffName: string | null;
+};
+
+const asArray = <T,>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : v ? [v as T] : []);
+
+/** All services chosen in the record (every service field, in order). */
+function chosenServices(section: CustomSection, data: Record<string, unknown>): Svc[] {
+  return section.fields.filter((f) => f.type === "service").flatMap((f) => asArray<Svc>(data[f.key]));
+}
+
+function productsOf(section: CustomSection, data: Record<string, unknown>): Product[] {
+  const f = section.fields.find((x) => x.type === "product");
+  return f ? asArray<Product>(data[f.key]) : [];
+}
+
+async function hasFeature(feature: string): Promise<boolean> {
+  const tenantId = currentTenantId();
+  const tenant = tenantId === null ? undefined : await getTenant(tenantId);
+  if (!tenant) return false;
+  return (await effectivePlan(tenant)).features.has(feature);
+}
+
+/** Changes stock by the difference between two product lists (old is given back, new is taken). */
+async function applyStock(oldItems: Product[], newItems: Product[]): Promise<void> {
+  const delta = new Map<number, number>();
+  for (const p of newItems) delta.set(p.id, (delta.get(p.id) ?? 0) + p.qty);
+  for (const p of oldItems) delta.set(p.id, (delta.get(p.id) ?? 0) - p.qty);
+  const changes = [...delta].filter(([, d]) => d !== 0);
+  if (changes.length === 0) return;
+  await db.transaction(async (tx) => {
+    for (const [id, d] of changes) {
+      const item = await tx.select({ name: inventoryTable.name, quantity: inventoryTable.quantity, unit: inventoryTable.unit }).from(inventoryTable).where(eq(inventoryTable.id, id)).get();
+      if (!item) {
+        if (d > 0) throw new SaveError("کالا در انبار پیدا نشد");
+        continue; // کالای حذف‌شده: چیزی برای برگرداندن نیست
+      }
+      if (d > 0 && item.quantity < d) {
+        throw new SaveError(`موجودی «${item.name}» کافی نیست (موجود: ${item.quantity}${item.unit ? ` ${item.unit}` : ""})`);
+      }
+      await tx.update(inventoryTable)
+        .set({ quantity: sql`${inventoryTable.quantity} - ${d}`, updatedAt: Math.floor(Date.now() / 1000) })
+        .where(eq(inventoryTable.id, id));
+    }
+  });
+}
+
+async function newAppointment(values: {
+  patientId: number; serviceId: number; staffId: number | null; scheduledAt: number; price: number | null; notes: string;
+}) {
+  const appointmentCode = await generateUniqueAppointmentCode();
+  return db.transaction(async (tx) => {
+    const sessionNumber = await nextSessionNumber(tx, values.patientId, values.serviceId);
+    const [created] = await tx
+      .insert(appointmentsTable)
+      .values({ ...values, status: "scheduled", originalPrice: values.price, sessionNumber, appointmentCode })
+      .returning();
+    return created;
+  });
+}
 
 /**
- * Fills in names for service/staff fields and, for a «payment» field that asks to be recorded,
- * creates a completed appointment and records the payment in صندوق (with all its usual effects:
- * receipt SMS, loyalty, commissions, reports). A payment already recorded for this record is kept
- * as it was: changing it is done in صندوق.
+ * Fills in names for linked fields, checks everything, and returns the steps that change the
+ * clinic's data (stock, صندوق, appointments) to run just before the record is written. Each step
+ * is undone if a later one fails. A payment or appointment already made for this record is kept
+ * as it was: changing it is done in صندوق / نوبت‌ها.
  */
 async function resolveLinks(
   section: CustomSection,
@@ -144,73 +214,178 @@ async function resolveLinks(
   oldData: Record<string, unknown>,
   patientId: number | null,
   user: Access | null,
-): Promise<{ pay: (() => Promise<void>) | null }> {
-  for (const f of section.fields) {
-    const v = data[f.key] as Record<string, unknown> | undefined;
-    if (f.type === "service" && v) {
-      const svc = await db.select({ id: servicesTable.id, name: servicesTable.name, price: servicesTable.price }).from(servicesTable).where(eq(servicesTable.id, Number(v.id))).get();
-      if (!svc) throw new SaveError(`«${f.label}»: خدمت پیدا نشد`);
-      data[f.key] = { id: svc.id, name: svc.name, price: v.price == null ? svc.price : Number(v.price) };
+): Promise<{ commit: () => Promise<void> }> {
+  const svcCache = new Map<number, { id: number; name: string; price: number }>();
+  const loadSvc = async (id: number, label: string) => {
+    if (!svcCache.has(id)) {
+      const svc = await db.select({ id: servicesTable.id, name: servicesTable.name, price: servicesTable.price }).from(servicesTable).where(eq(servicesTable.id, id)).get();
+      if (!svc) throw new SaveError(`«${label}»: خدمت پیدا نشد`);
+      svcCache.set(id, svc);
     }
-    if (f.type === "staff" && v) {
-      const st = await db.select({ id: staffTable.id, name: staffTable.name }).from(staffTable).where(eq(staffTable.id, Number(v.id))).get();
-      if (!st) throw new SaveError(`«${f.label}»: کارمند پیدا نشد`);
-      data[f.key] = { id: st.id, name: st.name };
-    }
-  }
-  const payField = section.fields.find((f) => f.type === "payment");
-  if (!payField) return { pay: null };
-  const old = oldData[payField.key] as LinkedPayment | undefined;
-  if (old?.paymentId) {
-    data[payField.key] = old; // already in صندوق: kept as it was
-    return { pay: null };
-  }
-  const want = data[payField.key] as { record?: boolean; amount: number; method: string } | undefined;
-  if (!want?.record) {
-    delete data[payField.key];
-    return { pay: null };
-  }
-  if (!user || !userHasPermission(user, "payments")) throw new SaveError("برای ثبت پرداخت در صندوق، دسترسی «صندوق» لازم است");
-  if (!patientId) throw new SaveError("برای ثبت پرداخت، بیمار را انتخاب کنید");
-  const svcField = section.fields.find((f) => f.type === "service" && data[f.key]);
-  if (!svcField) throw new SaveError("برای ثبت پرداخت، خدمت را انتخاب کنید");
-  const svc = data[svcField.key] as { id: number; name: string; price: number };
-  if (want.amount > svc.price) throw new SaveError("مبلغ پرداخت از قیمت خدمت بیشتر است");
-  const staffField = section.fields.find((f) => f.type === "staff" && data[f.key]);
-  const staffId = staffField ? (data[staffField.key] as { id: number }).id : null;
-  const patient = await db.select({ name: patientsTable.name }).from(patientsTable).where(eq(patientsTable.id, patientId)).get();
-
-  // پرداخت پس از همهٔ بررسی‌ها، درست پیش از ذخیرهٔ رکورد ثبت می‌شود
-  const pay = async () => {
-    const now = Math.floor(Date.now() / 1000);
-    const appointmentCode = await generateUniqueAppointmentCode();
-    const appt = await db.transaction(async (tx) => {
-      const sessionNumber = await nextSessionNumber(tx, patientId, svc.id);
-      const [created] = await tx
-        .insert(appointmentsTable)
-        .values({
-          patientId, serviceId: svc.id, staffId, scheduledAt: now, status: "scheduled", price: svc.price,
-          originalPrice: svc.price, sessionNumber, appointmentCode, notes: `ثبت از بخش «${section.name}»`,
-        })
-        .returning();
-      return created;
-    });
-    try {
-      const payment = await recordPayment(
-        {
-          appointmentId: appt.id, originalAmount: svc.price, amount: want.amount, method: want.method,
-          patientName: patient?.name, serviceName: svc.name, sessionNumber: appt.sessionNumber ?? undefined,
-          notes: `بخش «${section.name}»`,
-        },
-        now,
-      );
-      data[payField.key] = { amount: payment.amount, method: payment.method, paymentId: payment.id, appointmentId: appt.id, paidAt: payment.paidAt } satisfies LinkedPayment;
-    } catch (err) {
-      await db.delete(appointmentsTable).where(eq(appointmentsTable.id, appt.id));
-      throw err;
-    }
+    return svcCache.get(id)!;
   };
-  return { pay };
+  const loadStaff = async (id: number, label: string) => {
+    const st = await db.select({ id: staffTable.id, name: staffTable.name }).from(staffTable).where(eq(staffTable.id, id)).get();
+    if (!st) throw new SaveError(`«${label}»: کارمند پیدا نشد`);
+    return st;
+  };
+
+  for (const f of section.fields) {
+    const v = data[f.key];
+    if (v === undefined) continue;
+    if (f.type === "service") {
+      const items = asArray<{ id: number; price: number | null }>(v);
+      const out: Svc[] = [];
+      for (const it of items) {
+        const svc = await loadSvc(Number(it.id), f.label);
+        out.push({ id: svc.id, name: svc.name, price: it.price == null ? svc.price : Number(it.price) });
+      }
+      data[f.key] = f.multiple ? out : out[0];
+    }
+    if (f.type === "staff") data[f.key] = await loadStaff(Number((v as { id: number }).id), f.label);
+    if (f.type === "product") {
+      const out: Product[] = [];
+      for (const it of asArray<{ id: number; qty: number }>(v)) {
+        const item = await db.select({ id: inventoryTable.id, name: inventoryTable.name, unit: inventoryTable.unit }).from(inventoryTable).where(eq(inventoryTable.id, Number(it.id))).get();
+        const old = productsOf(section, oldData).find((p) => p.id === Number(it.id));
+        if (!item && !old) throw new SaveError(`«${f.label}»: کالا در انبار پیدا نشد`);
+        out.push({ id: Number(it.id), name: item?.name ?? old!.name, unit: item?.unit ?? old?.unit ?? null, qty: it.qty });
+      }
+      data[f.key] = out;
+    }
+  }
+
+  const steps: { run: () => Promise<void>; undo: () => Promise<void> }[] = [];
+  // پرداخت برگشت‌پذیر نیست (پیامک رسید رفته است)، پس همیشه آخرین مرحله است
+  let payStep: (typeof steps)[number] | null = null;
+
+  // ── انبار ──
+  const oldProducts = productsOf(section, oldData);
+  const newProducts = productsOf(section, data);
+  const stockChanged = JSON.stringify(oldProducts.map((p) => [p.id, p.qty])) !== JSON.stringify(newProducts.map((p) => [p.id, p.qty]));
+  if (stockChanged) {
+    if (newProducts.length && !(await hasFeature("inventory"))) throw new SaveError("انبار در اشتراک فعلی مطب فعال نیست");
+    steps.push({ run: () => applyStock(oldProducts, newProducts), undo: () => applyStock(newProducts, oldProducts) });
+  }
+
+  // ── صندوق ──
+  const payField = section.fields.find((f) => f.type === "payment");
+  if (payField) {
+    const old = oldData[payField.key] as LinkedPayment | undefined;
+    const want = data[payField.key] as { record?: boolean; amount: number; method: string } | undefined;
+    if (old?.paymentId) {
+      data[payField.key] = old; // already in صندوق: kept as it was
+    } else if (!want?.record) {
+      delete data[payField.key];
+    } else {
+      if (!user || !userHasPermission(user, "payments")) throw new SaveError("برای ثبت پرداخت در صندوق، دسترسی «صندوق» لازم است");
+      if (!patientId) throw new SaveError("برای ثبت پرداخت، بیمار را انتخاب کنید");
+      const services = chosenServices(section, data);
+      if (services.length === 0) throw new SaveError("برای ثبت پرداخت، خدمت را انتخاب کنید");
+      const total = services.reduce((a, x) => a + x.price, 0);
+      if (want.amount > total) throw new SaveError("مبلغ پرداخت از جمع قیمت خدمات بیشتر است");
+      const staffField = section.fields.find((f) => f.type === "staff" && data[f.key]);
+      const staffId = staffField ? (data[staffField.key] as { id: number }).id : null;
+      const patient = await db.select({ name: patientsTable.name }).from(patientsTable).where(eq(patientsTable.id, patientId)).get();
+      const made: { appointmentId: number; paymentId: number; amount: number; paidAt: number }[] = [];
+      payStep = {
+        run: async () => {
+          // مبلغ دریافتی به ترتیب بین خدمات پخش می‌شود؛ باقی‌مانده، بدهی همان خدمت در صندوق است
+          let left = want.amount;
+          const now = Math.floor(Date.now() / 1000);
+          for (const svc of services) {
+            const appt = await newAppointment({ patientId, serviceId: svc.id, staffId, scheduledAt: Date.now(), price: svc.price, notes: `ثبت از بخش «${section.name}»` });
+            const share = Math.min(left, svc.price);
+            left -= share;
+            try {
+              const payment = await recordPayment(
+                {
+                  appointmentId: appt.id, originalAmount: svc.price, amount: share, method: want.method,
+                  patientName: patient?.name, serviceName: svc.name, sessionNumber: appt.sessionNumber ?? undefined,
+                  notes: `بخش «${section.name}»`,
+                },
+                now,
+              );
+              made.push({ appointmentId: appt.id, paymentId: payment.id, amount: payment.amount, paidAt: payment.paidAt });
+            } catch (err) {
+              await db.delete(appointmentsTable).where(eq(appointmentsTable.id, appt.id));
+              throw err;
+            }
+          }
+          data[payField.key] = {
+            amount: made.reduce((a, x) => a + x.amount, 0), method: want.method, paymentId: made[0].paymentId,
+            appointmentId: made[0].appointmentId, paidAt: made[0].paidAt,
+            paymentIds: made.map((x) => x.paymentId), appointmentIds: made.map((x) => x.appointmentId),
+          } satisfies LinkedPayment;
+        },
+        undo: async () => {},
+      };
+    }
+  }
+
+  // ── نوبت بعدی ──
+  const apptField = section.fields.find((f) => f.type === "appointment");
+  if (apptField) {
+    const old = oldData[apptField.key] as LinkedAppointment | undefined;
+    const want = data[apptField.key] as { record?: boolean; date: string; time: string; serviceId: number | null; staffId: number | null } | undefined;
+    if (old?.appointmentId) {
+      data[apptField.key] = old;
+    } else if (!want?.record) {
+      delete data[apptField.key];
+    } else {
+      if (!user || !userHasPermission(user, "appointments")) throw new SaveError("برای ثبت نوبت، دسترسی «نوبت‌ها» لازم است");
+      if (!patientId) throw new SaveError("برای ثبت نوبت، بیمار را انتخاب کنید");
+      const serviceId = want.serviceId ?? chosenServices(section, data)[0]?.id;
+      if (!serviceId) throw new SaveError(`«${apptField.label}»: خدمت نوبت را انتخاب کنید`);
+      const svc = await loadSvc(serviceId, apptField.label);
+      const staffFieldVal = section.fields.filter((f) => f.type === "staff").map((f) => data[f.key] as { id: number } | undefined).find(Boolean);
+      const staffId = want.staffId ?? staffFieldVal?.id ?? null;
+      const staff = staffId ? await loadStaff(staffId, apptField.label) : null;
+      const [y, m, d] = want.date.split("-").map(Number);
+      const [hh, mm] = want.time.split(":").map(Number);
+      const scheduledAt = tehranInstant(y, m, d) + (hh * 60 + mm) * 60_000;
+      if (scheduledAt < Date.now() - 60_000) throw new SaveError(`«${apptField.label}»: زمان نوبت گذشته است`);
+      let createdId: number | null = null;
+      steps.push({
+        run: async () => {
+          const appt = await newAppointment({ patientId, serviceId: svc.id, staffId: staff?.id ?? null, scheduledAt, price: null, notes: `ثبت از بخش «${section.name}»` });
+          createdId = appt.id;
+          data[apptField.key] = {
+            date: want.date, time: want.time, appointmentId: appt.id, code: appt.appointmentCode, scheduledAt,
+            serviceId: svc.id, serviceName: svc.name, staffId: staff?.id ?? null, staffName: staff?.name ?? null,
+          } satisfies LinkedAppointment;
+          const p = await db.select({ name: patientsTable.name, phone: patientsTable.phone }).from(patientsTable).where(eq(patientsTable.id, patientId)).get();
+          await logActivity("create", "appointment", appt.id, `نوبت جدید ${appt.appointmentCode} برای "${p?.name ?? ""}" از بخش «${section.name}» ثبت شد`);
+          fireAppointmentSms({ patientId, patientName: p?.name ?? null, phone: p?.phone ?? null, scheduledAt, serviceName: svc.name });
+        },
+        undo: async () => {
+          if (createdId) await db.delete(appointmentsTable).where(eq(appointmentsTable.id, createdId));
+        },
+      });
+    }
+  }
+
+  if (payStep) steps.push(payStep);
+  return {
+    commit: async () => {
+      const done: typeof steps = [];
+      try {
+        for (const st of steps) {
+          await st.run();
+          done.push(st);
+        }
+      } catch (err) {
+        for (const st of done.reverse()) {
+          try {
+            await st.undo();
+          } catch (undoErr) {
+            logger.warn({ undoErr }, "Undoing a custom section step failed");
+          }
+        }
+        throw err;
+      }
+    },
+  };
 }
 
 function sendSaveError(err: unknown, res: Response): boolean {
@@ -223,20 +398,30 @@ function sendSaveError(err: unknown, res: Response): boolean {
   return sendPaymentError(err, fake);
 }
 
-// خدمات و کارمندان فعال برای فرم‌های این بخش (کارمندی که دسترسی «خدمات» ندارد هم بتواند انتخاب کند)
+// خدمات، کارمندان و کالاهای فعال برای فرم‌های این بخش (کارمندی که دسترسی آن صفحه‌ها را ندارد هم بتواند انتخاب کند)
 router.get("/custom-sections/:key/options", async (req, res) => {
   const section = await openSection(req, res);
   if (!section) return;
-  const services = section.fields.some((f) => f.type === "service")
+  const has = (...types: string[]) => section.fields.some((f) => types.includes(f.type));
+  const services = has("service", "appointment")
     ? await db.select({ id: servicesTable.id, name: servicesTable.name, price: servicesTable.price, category: servicesTable.category })
         .from(servicesTable).where(eq(servicesTable.isActive, true)).orderBy(servicesTable.name).all()
     : [];
-  const staff = section.fields.some((f) => f.type === "staff")
+  const staff = has("staff", "appointment")
     ? await db.select({ id: staffTable.id, name: staffTable.name, role: staffTable.role })
         .from(staffTable).where(eq(staffTable.isActive, true)).orderBy(staffTable.name).all()
     : [];
+  const inventory = has("product") ? await hasFeature("inventory") : false;
+  const products = inventory
+    ? await db.select({ id: inventoryTable.id, name: inventoryTable.name, unit: inventoryTable.unit, quantity: inventoryTable.quantity })
+        .from(inventoryTable).where(eq(inventoryTable.isActive, true)).orderBy(inventoryTable.name).all()
+    : [];
   const user = await currentAccess(req);
-  res.json({ services, staff, canPay: !!user && userHasPermission(user, "payments") });
+  res.json({
+    services, staff, products, inventory,
+    canPay: !!user && userHasPermission(user, "payments"),
+    canBook: !!user && userHasPermission(user, "appointments"),
+  });
 });
 
 // ── Sections this user can open ─────────────────────────────────────────────────
@@ -335,8 +520,7 @@ router.post("/custom-sections/:key/records", async (req, res) => {
     return void res.status(400).json({ message: (err as Error).message });
   }
   try {
-    const { pay } = await resolveLinks(section, data, {}, patientId, await currentAccess(req));
-    if (pay) await pay();
+    await (await resolveLinks(section, data, {}, patientId, await currentAccess(req))).commit();
   } catch (err) {
     if (sendSaveError(err, res)) return;
     throw err;
@@ -376,8 +560,7 @@ router.put("/custom-sections/:key/records/:id", async (req, res) => {
     /* empty */
   }
   try {
-    const { pay } = await resolveLinks(section, data, oldData, patientId, await currentAccess(req));
-    if (pay) await pay();
+    await (await resolveLinks(section, data, oldData, patientId, await currentAccess(req))).commit();
   } catch (err) {
     if (sendSaveError(err, res)) return;
     throw err;
@@ -405,6 +588,12 @@ router.delete("/custom-sections/:key/records/:id", async (req, res) => {
     .where(and(eq(customRecordsTable.id, Number(req.params.id)), eq(customRecordsTable.sectionKey, section.key)))
     .get();
   if (!old) return void res.status(404).json({ message: "پیدا نشد" });
+  // مواد مصرفیِ ثبت‌شده به انبار برمی‌گردد؛ پرداخت و نوبتِ ساخته‌شده باقی می‌مانند
+  try {
+    await applyStock(productsOf(section, JSON.parse(old.data)), []);
+  } catch (err) {
+    logger.warn({ err }, "Returning stock of a deleted record failed");
+  }
   await db.delete(customRecordsTable).where(eq(customRecordsTable.id, old.id));
   try {
     removeFiles(photosIn(section, JSON.parse(old.data)));

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useParams, Link } from "wouter";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { customFetch } from "@workspace/api-client-react";
-import { Camera, ChevronLeft, ChevronRight, Download, Lock, Pencil, Plus, Printer, Search, Trash2, X } from "lucide-react";
+import { Camera, ChevronLeft, ChevronRight, Download, Lock, Minus, Pencil, Plus, Printer, Search, Trash2, X } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -36,13 +36,19 @@ import {
   type CustomRecord,
   type LinkedPayment,
   type LinkedService,
+  type LinkedProduct,
+  type LinkedAppointment,
+  servicesOf,
   type SectionField,
 } from "@/lib/custom-sections";
 
 interface SectionOptions {
   services: { id: number; name: string; price: number; category: string | null }[];
   staff: { id: number; name: string; role: string | null }[];
+  products: { id: number; name: string; unit: string | null; quantity: number }[];
+  inventory: boolean;
   canPay: boolean;
+  canBook: boolean;
 }
 
 interface FieldCtx {
@@ -53,10 +59,28 @@ interface FieldCtx {
 
 const fmt = (n: number) => toPersianDigits(Math.round(n).toLocaleString("en-US"));
 
-/** Price of the first chosen service (default amount of the payment). */
+/** Total price of the chosen services (default amount of the payment). */
 function servicePrice(section: ClinicSection, data: Record<string, unknown>): number {
-  const f = section.fields.find((x) => x.type === "service" && data[x.key]);
-  return f ? Number((data[f.key] as LinkedService).price ?? 0) : 0;
+  return section.fields
+    .filter((x) => x.type === "service")
+    .flatMap((x) => servicesOf(data[x.key]))
+    .reduce((a, o) => a + Number(o.price ?? 0), 0);
+}
+
+const tehranToday = () => new Date(Date.now() + 3.5 * 3600_000).toISOString().slice(0, 10);
+const addDays = (iso: string, n: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86400_000).toISOString().slice(0, 10);
+
+/** A choice from a list, for adding one more item (resets after each pick). */
+function AddPicker({ placeholder, items, onPick }: { placeholder: string; items: { id: number; label: string; disabled?: boolean }[]; onPick: (id: number) => void }) {
+  const [k, setK] = useState(0);
+  return (
+    <Select key={k} onValueChange={(v) => { onPick(Number(v)); setK((x) => x + 1); }}>
+      <SelectTrigger className="border-dashed"><SelectValue placeholder={placeholder} /></SelectTrigger>
+      <SelectContent>
+        {items.map((x) => <SelectItem key={x.id} value={String(x.id)} disabled={x.disabled}>{x.label}</SelectItem>)}
+      </SelectContent>
+    </Select>
+  );
 }
 
 const PAGE_SIZE = 12;
@@ -120,7 +144,31 @@ function FieldInput({ field, value, onChange, ctx }: { field: SectionField; valu
           {value ? "بله" : "خیر"}
         </label>
       );
-    case "service": {
+    case "service": if (field.multiple) {
+      const arr = servicesOf(value);
+      const list = ctx.options?.services ?? [];
+      const set = (next: LinkedService[]) => onChange(next.length ? next : null);
+      const total = arr.reduce((a, o) => a + Number(o.price ?? 0), 0);
+      return (
+        <div className="space-y-2">
+          {arr.map((o, i) => (
+            <div key={`${o.id}-${i}`} className="flex items-center gap-2 rounded-xl border bg-background p-2">
+              <span className="min-w-0 flex-1 truncate text-sm">{o.name}</span>
+              <div className="w-32 shrink-0"><PriceInput value={Number(o.price ?? 0)} onChange={(n) => set(arr.map((x, j) => (j === i ? { ...x, price: n } : x)))} /></div>
+              <button type="button" onClick={() => set(arr.filter((_, j) => j !== i))} className="shrink-0 rounded-full p-1 text-muted-foreground hover:bg-muted" aria-label="حذف خدمت">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          ))}
+          <AddPicker
+            placeholder={ctx.options ? (list.length ? (arr.length ? "＋ خدمت دیگر" : "＋ افزودن خدمت") : "خدمتی تعریف نشده") : "در حال بارگذاری…"}
+            items={list.map((x) => ({ id: x.id, label: `${x.name} — ${fmt(x.price)} تومان` }))}
+            onPick={(id) => { const svc = list.find((x) => x.id === id); if (svc) set([...arr, { id: svc.id, name: svc.name, price: svc.price }]); }}
+          />
+          {arr.length > 1 && <p className="text-xs font-medium">جمع: {fmt(total)} تومان</p>}
+        </div>
+      );
+    } else {
       const o = (value ?? null) as LinkedService | null;
       const list = ctx.options?.services ?? [];
       return (
@@ -145,6 +193,104 @@ function FieldInput({ field, value, onChange, ctx }: { field: SectionField; valu
               <span className="shrink-0 text-muted-foreground">قیمت (تومان):</span>
               <PriceInput value={Number(o.price ?? 0)} onChange={(n) => onChange({ ...o, price: n })} />
             </div>
+          )}
+        </div>
+      );
+    }
+    case "product": {
+      const arr = Array.isArray(value) ? (value as LinkedProduct[]) : [];
+      if (ctx.options && !ctx.options.inventory) {
+        return <p className="text-xs text-muted-foreground">انبار در اشتراک فعلی مطب فعال نیست.</p>;
+      }
+      const list = ctx.options?.products ?? [];
+      const set = (next: LinkedProduct[]) => onChange(next.length ? next : null);
+      return (
+        <div className="space-y-2">
+          {arr.map((o, i) => {
+            const stock = list.find((x) => x.id === o.id);
+            return (
+              <div key={o.id} className="flex items-center gap-2 rounded-xl border bg-background p-2">
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-sm">{o.name}</div>
+                  {stock && <div className="text-[11px] text-muted-foreground">موجودی: {fmt(stock.quantity)} {stock.unit ?? ""}</div>}
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  <Button type="button" size="icon" variant="outline" className="h-8 w-8" onClick={() => set(arr.map((x, j) => (j === i ? { ...x, qty: x.qty + 1 } : x)))}><Plus className="h-3.5 w-3.5" /></Button>
+                  <Input inputMode="numeric" dir="ltr" className="h-8 w-14 text-center" value={String(o.qty)}
+                    onChange={(e) => { const n = Number(e.target.value.replace(/[^0-9۰-۹]/g, "").replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))); set(arr.map((x, j) => (j === i ? { ...x, qty: n || 1 } : x))); }} />
+                  <Button type="button" size="icon" variant="outline" className="h-8 w-8" onClick={() => set(arr.map((x, j) => (j === i ? { ...x, qty: Math.max(1, x.qty - 1) } : x)))}><Minus className="h-3.5 w-3.5" /></Button>
+                </div>
+                <button type="button" onClick={() => set(arr.filter((_, j) => j !== i))} className="shrink-0 rounded-full p-1 text-muted-foreground hover:bg-muted" aria-label="حذف کالا">
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            );
+          })}
+          <AddPicker
+            placeholder={ctx.options ? (list.length ? "＋ افزودن کالا از انبار" : "کالایی در انبار نیست") : "در حال بارگذاری…"}
+            items={list.map((x) => ({ id: x.id, label: `${x.name} (موجودی ${fmt(x.quantity)}${x.unit ? ` ${x.unit}` : ""})`, disabled: x.quantity < 1 || arr.some((a) => a.id === x.id) }))}
+            onPick={(id) => { const it = list.find((x) => x.id === id); if (it) set([...arr, { id: it.id, name: it.name, unit: it.unit, qty: 1 }]); }}
+          />
+        </div>
+      );
+    }
+    case "appointment": {
+      const o = (value ?? null) as LinkedAppointment | null;
+      if (o?.appointmentId) {
+        return (
+          <div className="rounded-xl border border-sky-300 bg-sky-50 p-2 text-sm text-sky-900">
+            ✓ نوبت ثبت شد: {formatShamsiDate(o.date)} ساعت {toPersianDigits(o.time)}{o.serviceName ? ` — ${o.serviceName}` : ""}{o.staffName ? ` — ${o.staffName}` : ""}
+            <div className="text-[11px] opacity-80">برای جابه‌جایی یا لغو، از صفحهٔ «نوبت‌ها» اقدام کنید.</div>
+          </div>
+        );
+      }
+      if (ctx.options && !ctx.options.canBook) {
+        return <p className="text-xs text-muted-foreground">برای ثبت نوبت، دسترسی «نوبت‌ها» لازم است.</p>;
+      }
+      const chosen = ctx.section.fields.filter((x) => x.type === "service").flatMap((x) => servicesOf(ctx.data[x.key]));
+      const staffChosen = ctx.section.fields.filter((x) => x.type === "staff").map((x) => ctx.data[x.key] as { id: number } | undefined).find(Boolean);
+      const today = tehranToday();
+      return (
+        <div className="space-y-2 rounded-xl border p-2">
+          <label className="flex items-center gap-2 text-sm">
+            <Switch checked={Boolean(o?.record)} onCheckedChange={(on) => onChange(on ? { record: true, date: addDays(today, 14), time: "10:00", serviceId: null, staffId: null } : null)} />
+            ثبت نوبت بعدی در «نوبت‌ها»
+          </label>
+          {o?.record && (
+            <>
+              <div className="flex flex-wrap gap-1.5">
+                {[["۱ هفته بعد", 7], ["۲ هفته بعد", 14], ["۱ ماه بعد", 30], ["۳ ماه بعد", 90]].map(([label, n]) => {
+                  const d = addDays(today, n as number);
+                  return (
+                    <button key={label} type="button" onClick={() => onChange({ ...o, date: d })}
+                      className={`rounded-full border px-3 py-1 text-xs ${o.date === d ? "border-primary bg-primary text-primary-foreground" : "bg-background hover:bg-muted"}`}>
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="grid grid-cols-[1fr_auto] gap-2">
+                <PersianDatePicker value={o.date} onChange={(v) => onChange({ ...o, date: v })} />
+                <Input type="time" dir="ltr" className="w-28" value={o.time} onChange={(e) => onChange({ ...o, time: e.target.value })} />
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2">
+                <Select value={o.serviceId ? String(o.serviceId) : "same"} onValueChange={(v) => onChange({ ...o, serviceId: v === "same" ? null : Number(v) })}>
+                  <SelectTrigger className="text-xs"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="same">{chosen[0]?.name ? `خدمت: ${chosen[0].name}` : "خدمت: همان خدمت رکورد"}</SelectItem>
+                    {(ctx.options?.services ?? []).map((x) => <SelectItem key={x.id} value={String(x.id)}>{x.name}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+                <Select value={o.staffId ? String(o.staffId) : "same"} onValueChange={(v) => onChange({ ...o, staffId: v === "same" ? null : Number(v) })}>
+                  <SelectTrigger className="text-xs"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="same">{staffChosen ? "پزشک: همان انجام‌دهنده" : "پزشک: تعیین نشده"}</SelectItem>
+                    {(ctx.options?.staff ?? []).map((x) => <SelectItem key={x.id} value={String(x.id)}>{x.name}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+              {!o.serviceId && chosen.length === 0 && <p className="text-[11px] text-amber-700">اول خدمت را انتخاب کنید یا خدمت نوبت را مشخص کنید.</p>}
+            </>
           )}
         </div>
       );
@@ -278,7 +424,7 @@ export function RecordFormDialog({
   const qc = useQueryClient();
   const [draft, setDraft] = useState<Draft>({ patientId: null, data: {} });
   const [busy, setBusy] = useState(false);
-  const needsOptions = section.fields.some((f) => f.type === "service" || f.type === "staff" || f.type === "payment");
+  const needsOptions = section.fields.some((f) => ["service", "staff", "payment", "product", "appointment"].includes(f.type));
   const options = useQuery({
     queryKey: ["custom-options", section.key],
     queryFn: () => customFetch<SectionOptions>(`/api/custom-sections/${section.key}/options`),
@@ -317,10 +463,17 @@ export function RecordFormDialog({
       const url = `/api/custom-sections/${section.key}/records${record ? `/${record.id}` : ""}`;
       const saved = await customFetch<CustomRecord>(url, { method: record ? "PUT" : "POST", body: JSON.stringify(draft), headers: { "Content-Type": "application/json" } });
       await qc.invalidateQueries({ queryKey: ["custom-records"] });
-      const payField = section.fields.find((x) => x.type === "payment");
-      const paidNow = payField && (saved.data[payField.key] as LinkedPayment | undefined)?.paymentId && !(record?.data[payField.key] as LinkedPayment | undefined)?.paymentId;
-      if (paidNow) void qc.invalidateQueries();
-      toast({ title: record ? "ویرایش شد" : "ثبت شد", description: paidNow ? "پرداخت در صندوق ثبت شد" : undefined });
+      const madeNow = (type: string, id: "paymentId" | "appointmentId") => {
+        const f = section.fields.find((x) => x.type === type);
+        const get = (d?: Record<string, unknown>) => (d?.[f?.key ?? ""] as Record<string, unknown> | undefined)?.[id];
+        return Boolean(f && get(saved.data) && !get(record?.data));
+      };
+      const paidNow = madeNow("payment", "paymentId");
+      const bookedNow = madeNow("appointment", "appointmentId");
+      const usesStock = section.fields.some((x) => x.type === "product");
+      if (paidNow || bookedNow || usesStock) void qc.invalidateQueries();
+      const notes = [paidNow && "پرداخت در صندوق ثبت شد", bookedNow && "نوبت بعدی در «نوبت‌ها» ثبت شد"].filter(Boolean).join("؛ ");
+      toast({ title: record ? "ویرایش شد" : "ثبت شد", description: notes || undefined });
       onSaved?.(saved);
       onClose();
     } catch (err) {
@@ -502,7 +655,7 @@ export function useRecordActions(section: ClinicSection | undefined) {
       <ConfirmDeleteDialog
         open={Boolean(deleting)}
         title="حذف رکورد"
-        description="این رکورد و عکس‌هایش حذف می‌شوند. پرداختی که از این رکورد در صندوق ثبت شده باقی می‌ماند."
+        description="این رکورد و عکس‌هایش حذف می‌شوند و مواد مصرفی‌اش به انبار برمی‌گردد. پرداخت و نوبتی که از این رکورد ثبت شده باقی می‌مانند."
         onCancel={() => setDeleting(null)}
         onConfirm={async () => {
           const r = deleting;
