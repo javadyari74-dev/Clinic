@@ -265,6 +265,65 @@ describe("custom sections", () => {
   });
 });
 
+describe("sections linked to services, staff and صندوق", () => {
+  it("records a service payment in صندوق from a section and keeps it on edit", async () => {
+    const tpl = (await api("GET", "/platform-admin/sections", undefined, admin)).body.templates.find((t: any) => t.id === "service_visit");
+    // پرداخت بدون خدمت / بخش بدون بیمار پذیرفته نیست
+    expect((await api("POST", "/platform-admin/sections", { ...tpl, fields: tpl.fields.filter((f: any) => f.type !== "service") }, admin)).status).toBe(400);
+    expect((await api("POST", "/platform-admin/sections", { ...tpl, patientLink: "none" }, admin)).status).toBe(400);
+    const sec = (await api("POST", "/platform-admin/sections", tpl, admin)).body;
+    const fk = (type: string) => sec.fields.find((f: any) => f.type === type).key;
+    const svc = (await api("POST", "/services", { name: "مزوتراپی", price: 1_500_000 }, clinic.token)).body;
+    const doc = (await api("POST", "/staff", { name: "دکتر یاری" }, clinic.token)).body;
+    const opts = await api("GET", `/custom-sections/${sec.key}/options`, undefined, clinic.token);
+    expect(opts.body.services.map((s: any) => s.name)).toContain("مزوتراپی");
+    expect(opts.body.staff.map((s: any) => s.name)).toContain("دکتر یاری");
+    expect(opts.body.canPay).toBe(true);
+
+    const url = `/custom-sections/${sec.key}/records`;
+    const too = await api("POST", url, { patientId, data: { [fk("service")]: { id: svc.id }, [fk("payment")]: { record: true, amount: 2_000_000, method: "card" } } }, clinic.token);
+    expect(too.status).toBe(400);
+    const rec = await api("POST", url, {
+      patientId,
+      data: { [fk("service")]: { id: svc.id, price: "1,200,000" }, [fk("staff")]: { id: doc.id }, [fk("payment")]: { record: true, amount: 1_000_000, method: "card" } },
+    }, clinic.token);
+    expect(rec.status).toBe(201);
+    expect(rec.body.data[fk("service")]).toEqual({ id: svc.id, name: "مزوتراپی", price: 1_200_000 });
+    expect(rec.body.data[fk("staff")]).toEqual({ id: doc.id, name: "دکتر یاری" });
+    const pay = rec.body.data[fk("payment")];
+    expect(pay).toMatchObject({ amount: 1_000_000, method: "card" });
+    expect(pay.paymentId).toBeGreaterThan(0);
+
+    // در صندوق: پرداخت با نام بیمار و خدمت؛ نوبت تکمیل‌شده با همان پزشک و قیمت
+    const payments = (await api("GET", "/payments", undefined, clinic.token)).body;
+    const row = (Array.isArray(payments) ? payments : payments.data).find((p: any) => p.id === pay.paymentId);
+    expect(row).toMatchObject({ amount: 1_000_000, originalAmount: 1_200_000, serviceName: "مزوتراپی", patientName: "سارا رضایی" });
+    const appt = await tenantsMod.withClinic(tenantId, async () => {
+      const { db, appointmentsTable } = await import("@workspace/db");
+      const { eq } = await import("drizzle-orm");
+      return db.select().from(appointmentsTable).where(eq(appointmentsTable.id, pay.appointmentId)).get();
+    });
+    expect(appt).toMatchObject({ status: "completed", staffId: doc.id, serviceId: svc.id, patientId });
+
+    // ویرایش رکورد پرداخت را دوباره ثبت یا عوض نمی‌کند
+    const upd = await api("PUT", `${url}/${rec.body.id}`, { patientId, data: { ...rec.body.data, [fk("payment")]: { record: true, amount: 5, method: "cash" } } }, clinic.token);
+    expect(upd.status).toBe(200);
+    expect(upd.body.data[fk("payment")]).toEqual(pay);
+    const after = (await api("GET", "/payments", undefined, clinic.token)).body;
+    expect((Array.isArray(after) ? after : after.data).filter((p: any) => p.notes?.includes(sec.name))).toHaveLength(1);
+
+    // کارمند بدون دسترسی «صندوق» نمی‌تواند از بخش پرداخت ثبت کند
+    await api("POST", "/users", { username: "assistant", password: "pass1234", role: "staff", permissions: [`cs:${sec.key}`] }, clinic.token);
+    const as = (await api("POST", "/auth/login", { clinicCode: clinic.clinic.code, username: "assistant", password: "pass1234" })).body.token;
+    expect((await api("GET", `/custom-sections/${sec.key}/options`, undefined, as)).body.canPay).toBe(false);
+    const denied = await api("POST", url, { patientId, data: { [fk("service")]: { id: svc.id }, [fk("payment")]: { record: true, amount: 100, method: "cash" } } }, as);
+    expect(denied.status).toBe(400);
+    expect(denied.body.message).toContain("صندوق");
+    expect((await api("POST", url, { patientId, data: { [fk("service")]: { id: svc.id } } }, as)).status).toBe(201);
+    await api("DELETE", `/platform-admin/sections/${sec.key}`, undefined, admin);
+  });
+});
+
 describe("announcements, menu, discounts and purchases", () => {
   it("shows announcements to the right clinics", async () => {
     await api("POST", "/platform-admin/announcements", { title: "به‌روزرسانی جدید", body: "امکانات تازه", target: "all" }, admin);

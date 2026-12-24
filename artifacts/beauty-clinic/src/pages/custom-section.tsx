@@ -31,17 +31,40 @@ import {
   sectionIcon,
   uploadPhoto,
   valueText,
+  PAYMENT_METHOD_LABELS,
   type ClinicSection,
   type CustomRecord,
+  type LinkedPayment,
+  type LinkedService,
   type SectionField,
 } from "@/lib/custom-sections";
+
+interface SectionOptions {
+  services: { id: number; name: string; price: number; category: string | null }[];
+  staff: { id: number; name: string; role: string | null }[];
+  canPay: boolean;
+}
+
+interface FieldCtx {
+  options?: SectionOptions;
+  data: Record<string, unknown>;
+  section: ClinicSection;
+}
+
+const fmt = (n: number) => toPersianDigits(Math.round(n).toLocaleString("en-US"));
+
+/** Price of the first chosen service (default amount of the payment). */
+function servicePrice(section: ClinicSection, data: Record<string, unknown>): number {
+  const f = section.fields.find((x) => x.type === "service" && data[x.key]);
+  return f ? Number((data[f.key] as LinkedService).price ?? 0) : 0;
+}
 
 const PAGE_SIZE = 12;
 const MAX_PHOTOS = 6;
 
 type Draft = { patientId: number | null; data: Record<string, unknown> };
 
-function FieldInput({ field, value, onChange }: { field: SectionField; value: unknown; onChange: (v: unknown) => void }) {
+function FieldInput({ field, value, onChange, ctx }: { field: SectionField; value: unknown; onChange: (v: unknown) => void; ctx: FieldCtx }) {
   const { toast } = useToast();
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(0);
@@ -97,6 +120,91 @@ function FieldInput({ field, value, onChange }: { field: SectionField; value: un
           {value ? "بله" : "خیر"}
         </label>
       );
+    case "service": {
+      const o = (value ?? null) as LinkedService | null;
+      const list = ctx.options?.services ?? [];
+      return (
+        <div className="space-y-2">
+          <Select
+            value={o?.id ? String(o.id) : undefined}
+            onValueChange={(v) => {
+              const svc = list.find((x) => x.id === Number(v));
+              if (svc) onChange({ id: svc.id, name: svc.name, price: svc.price });
+            }}
+          >
+            <SelectTrigger><SelectValue placeholder={ctx.options ? (list.length ? "انتخاب خدمت" : "خدمتی تعریف نشده") : "در حال بارگذاری…"} /></SelectTrigger>
+            <SelectContent>
+              {list.map((x) => (
+                <SelectItem key={x.id} value={String(x.id)}>{x.name} — {fmt(x.price)} تومان</SelectItem>
+              ))}
+              {o?.id && !list.some((x) => x.id === o.id) && <SelectItem value={String(o.id)}>{o.name}</SelectItem>}
+            </SelectContent>
+          </Select>
+          {o?.id && (
+            <div className="flex items-center gap-2 text-xs">
+              <span className="shrink-0 text-muted-foreground">قیمت (تومان):</span>
+              <PriceInput value={Number(o.price ?? 0)} onChange={(n) => onChange({ ...o, price: n })} />
+            </div>
+          )}
+        </div>
+      );
+    }
+    case "staff": {
+      const o = (value ?? null) as { id: number; name?: string } | null;
+      const list = ctx.options?.staff ?? [];
+      return (
+        <Select value={o?.id ? String(o.id) : undefined} onValueChange={(v) => { const st = list.find((x) => x.id === Number(v)); if (st) onChange({ id: st.id, name: st.name }); }}>
+          <SelectTrigger><SelectValue placeholder={list.length || !ctx.options ? "انتخاب کنید" : "کارمندی تعریف نشده"} /></SelectTrigger>
+          <SelectContent>
+            {list.map((x) => <SelectItem key={x.id} value={String(x.id)}>{x.name}{x.role ? ` (${x.role})` : ""}</SelectItem>)}
+            {o?.id && !list.some((x) => x.id === o.id) && <SelectItem value={String(o.id)}>{o.name}</SelectItem>}
+          </SelectContent>
+        </Select>
+      );
+    }
+    case "payment": {
+      const o = (value ?? null) as LinkedPayment | null;
+      if (o?.paymentId) {
+        return (
+          <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-2 text-sm text-emerald-900">
+            ✓ در صندوق ثبت شده: {fmt(o.amount)} تومان، {PAYMENT_METHOD_LABELS[o.method] ?? o.method}
+            <div className="text-[11px] opacity-80">برای ویرایش یا حذف این پرداخت، از صفحهٔ «صندوق» اقدام کنید.</div>
+          </div>
+        );
+      }
+      if (ctx.options && !ctx.options.canPay) {
+        return <p className="text-xs text-muted-foreground">برای ثبت پرداخت در صندوق، دسترسی «صندوق» لازم است.</p>;
+      }
+      const price = servicePrice(ctx.section, ctx.data);
+      return (
+        <div className="space-y-2 rounded-xl border p-2">
+          <label className="flex items-center gap-2 text-sm">
+            <Switch checked={Boolean(o?.record)} onCheckedChange={(on) => onChange(on ? { record: true, amount: price, method: "cash" } : null)} />
+            همین الان در صندوق ثبت شود
+          </label>
+          {o?.record && (
+            <>
+              <div className="flex items-center gap-2 text-xs">
+                <span className="shrink-0 text-muted-foreground">مبلغ دریافتی:</span>
+                <PriceInput value={o.amount} onChange={(n) => onChange({ ...o, amount: n })} />
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {Object.entries(PAYMENT_METHOD_LABELS).map(([k, label]) => (
+                  <button key={k} type="button" onClick={() => onChange({ ...o, method: k })}
+                    className={`rounded-full border px-3 py-1 text-xs ${o.method === k ? "border-primary bg-primary text-primary-foreground" : "bg-background hover:bg-muted"}`}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {price > 0 && o.amount < price && (
+                <p className="text-[11px] text-amber-700">مانده ({fmt(price - o.amount)} تومان) به‌عنوان بدهی مراجع در صندوق می‌ماند.</p>
+              )}
+              {price === 0 && <p className="text-[11px] text-muted-foreground">اول خدمت را انتخاب کنید.</p>}
+            </>
+          )}
+        </div>
+      );
+    }
     case "photo": {
       const arr = Array.isArray(value) ? (value as string[]) : [];
       const add = async (files: FileList | null) => {
@@ -170,6 +278,26 @@ export function RecordFormDialog({
   const qc = useQueryClient();
   const [draft, setDraft] = useState<Draft>({ patientId: null, data: {} });
   const [busy, setBusy] = useState(false);
+  const needsOptions = section.fields.some((f) => f.type === "service" || f.type === "staff" || f.type === "payment");
+  const options = useQuery({
+    queryKey: ["custom-options", section.key],
+    queryFn: () => customFetch<SectionOptions>(`/api/custom-sections/${section.key}/options`),
+    enabled: open && needsOptions,
+    staleTime: 60_000,
+  });
+  // با عوض شدن خدمت/قیمت، مبلغ پرداختی که هنوز با قیمت قبلی برابر بود هم به‌روز می‌شود
+  const setValue = (f: SectionField, v: unknown) =>
+    setDraft((d) => {
+      const data = { ...d.data, [f.key]: v };
+      if (f.type === "service") {
+        const payField = section.fields.find((x) => x.type === "payment");
+        const pay = payField ? (d.data[payField.key] as LinkedPayment | null) : null;
+        if (payField && pay?.record && !pay.paymentId && pay.amount === servicePrice(section, d.data)) {
+          data[payField.key] = { ...pay, amount: servicePrice(section, data) };
+        }
+      }
+      return { ...d, data };
+    });
   useEffect(() => {
     if (!open) return;
     if (record) {
@@ -189,7 +317,10 @@ export function RecordFormDialog({
       const url = `/api/custom-sections/${section.key}/records${record ? `/${record.id}` : ""}`;
       const saved = await customFetch<CustomRecord>(url, { method: record ? "PUT" : "POST", body: JSON.stringify(draft), headers: { "Content-Type": "application/json" } });
       await qc.invalidateQueries({ queryKey: ["custom-records"] });
-      toast({ title: record ? "ویرایش شد" : "ثبت شد" });
+      const payField = section.fields.find((x) => x.type === "payment");
+      const paidNow = payField && (saved.data[payField.key] as LinkedPayment | undefined)?.paymentId && !(record?.data[payField.key] as LinkedPayment | undefined)?.paymentId;
+      if (paidNow) void qc.invalidateQueries();
+      toast({ title: record ? "ویرایش شد" : "ثبت شد", description: paidNow ? "پرداخت در صندوق ثبت شد" : undefined });
       onSaved?.(saved);
       onClose();
     } catch (err) {
@@ -223,7 +354,7 @@ export function RecordFormDialog({
                 {f.label}
                 {f.required && <span className="text-destructive"> *</span>}
               </Label>
-              <FieldInput field={f} value={draft.data[f.key]} onChange={(v) => setDraft((d) => ({ ...d, data: { ...d.data, [f.key]: v } }))} />
+              <FieldInput field={f} value={draft.data[f.key]} onChange={(v) => setValue(f, v)} ctx={{ options: options.data, data: draft.data, section }} />
               {f.help && <p className="text-[11px] text-muted-foreground">{f.help}</p>}
             </div>
           ))}
@@ -371,7 +502,7 @@ export function useRecordActions(section: ClinicSection | undefined) {
       <ConfirmDeleteDialog
         open={Boolean(deleting)}
         title="حذف رکورد"
-        description="این رکورد و عکس‌هایش حذف می‌شوند."
+        description="این رکورد و عکس‌هایش حذف می‌شوند. پرداختی که از این رکورد در صندوق ثبت شده باقی می‌ماند."
         onCancel={() => setDeleting(null)}
         onConfirm={async () => {
           const r = deleting;

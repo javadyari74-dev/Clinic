@@ -92,7 +92,7 @@ router.get("/payments", async (req, res): Promise<void> => {
   res.json(rows.map((r) => ({ ...r.payment, serviceScheduledAt: r.serviceScheduledAt ?? null })));
 });
 
-type CreatePaymentInput = ReturnType<typeof CreatePaymentBody.parse>;
+export type CreatePaymentInput = ReturnType<typeof CreatePaymentBody.parse>;
 type PaymentRow = typeof paymentsTable.$inferSelect;
 type CarriedCommission = {
   recipientType: string;
@@ -465,7 +465,7 @@ async function createPaymentInTx(tx: Tx, input: CreatePaymentInput, opts: Create
 }
 
 /** خطاهای قابل‌نمایشِ ثبت/ویرایش پرداخت → پاسخ HTTP؛ اگر خطا شناخته‌شده نباشد false */
-function sendPaymentError(err: unknown, res: Response): boolean {
+export function sendPaymentError(err: unknown, res: Response): boolean {
   if (err instanceof PaymentEffectError) {
     res.status(err.status).json({ error: err.message });
     return true;
@@ -485,34 +485,14 @@ function sendPaymentError(err: unknown, res: Response): boolean {
   return false;
 }
 
-router.post("/payments", async (req, res): Promise<void> => {
-  const parsed = CreatePaymentBody.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.message });
-    return;
-  }
-  // تاریخ پرداخت: پیش‌فرض «الان»؛ برای خدمتی که قبلاً انجام شده و حالا در صندوق ثبت می‌شود،
-  // صندوق تاریخ واقعی (معمولاً روز خدمت) را می‌فرستد تا درآمد و سود در ماه خودش حساب شود.
-  const nowSec = Math.floor(Date.now() / 1000);
-  const rawPaidAt = (req.body as { paidAt?: unknown })?.paidAt;
-  let paidAt = nowSec;
-  if (rawPaidAt !== undefined && rawPaidAt !== null) {
-    const n = Number(rawPaidAt);
-    if (!Number.isInteger(n) || n < 1_577_836_800 /* ۲۰۲۰ */ || n > nowSec + 300) {
-      res.status(400).json({ error: "تاریخ پرداخت نامعتبر است (نباید در آینده باشد)" });
-      return;
-    }
-    paidAt = n;
-  }
-
+/**
+ * ثبت پرداخت در صندوق با همهٔ آثارش (تراکنش + پیامک‌ها + گزارش مدیر + نظرسنجی + تاریخچه).
+ * مسیر «ثبت پرداخت» و بخش‌های دلخواه (نسخهٔ آنلاین) از همین تابع استفاده می‌کنند.
+ * خطای قابل‌نمایش → PaymentEffectError (یا خطاهای باشگاه؛ با sendPaymentError پاسخ داده می‌شود).
+ */
+export async function recordPayment(input: CreatePaymentInput, paidAt: number): Promise<PaymentRow> {
   // ثبت پرداخت و همهٔ آثارش در یک تراکنش انجام می‌شود تا اتمیک بماند.
-  let result: CreatedPayment;
-  try {
-    result = await db.transaction((tx) => createPaymentInTx(tx, parsed.data, { paidAt }));
-  } catch (err) {
-    if (sendPaymentError(err, res)) return;
-    throw err;
-  }
+  const result: CreatedPayment = await db.transaction((tx) => createPaymentInTx(tx, input, { paidAt }));
   const { payment, paymentPatient, loyaltyPatientId, manualRecipient } = result;
 
   // پیامک اطلاع پورسانت خودکار معرف — آتش و فراموش
@@ -583,6 +563,36 @@ router.post("/payments", async (req, res): Promise<void> => {
   }
 
   await logActivity("create", "payment", payment.id, `پرداخت ${payment.amount.toLocaleString()} تومان ثبت شد`);
+  return payment;
+}
+
+router.post("/payments", async (req, res): Promise<void> => {
+  const parsed = CreatePaymentBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.message });
+    return;
+  }
+  // تاریخ پرداخت: پیش‌فرض «الان»؛ برای خدمتی که قبلاً انجام شده و حالا در صندوق ثبت می‌شود،
+  // صندوق تاریخ واقعی (معمولاً روز خدمت) را می‌فرستد تا درآمد و سود در ماه خودش حساب شود.
+  const nowSec = Math.floor(Date.now() / 1000);
+  const rawPaidAt = (req.body as { paidAt?: unknown })?.paidAt;
+  let paidAt = nowSec;
+  if (rawPaidAt !== undefined && rawPaidAt !== null) {
+    const n = Number(rawPaidAt);
+    if (!Number.isInteger(n) || n < 1_577_836_800 /* ۲۰۲۰ */ || n > nowSec + 300) {
+      res.status(400).json({ error: "تاریخ پرداخت نامعتبر است (نباید در آینده باشد)" });
+      return;
+    }
+    paidAt = n;
+  }
+
+  let payment: PaymentRow;
+  try {
+    payment = await recordPayment(parsed.data, paidAt);
+  } catch (err) {
+    if (sendPaymentError(err, res)) return;
+    throw err;
+  }
   res.status(201).json(payment);
 });
 

@@ -20,7 +20,14 @@ export const FIELD_TYPES = [
   "checkbox",
   "photo",
   "phone",
+  // اتصال به بخش‌های اصلی برنامه
+  "service",
+  "staff",
+  "payment",
 ] as const;
+
+/** روش‌های پرداخت صندوق (همان صفحهٔ صندوق) */
+export const PAYMENT_METHODS = ["cash", "card", "transfer", "insurance"] as const;
 export type FieldType = (typeof FIELD_TYPES)[number];
 
 export interface FieldReminder {
@@ -205,6 +212,12 @@ export function normalizeSection(input: Record<string, unknown>, existing?: Cust
       reminder,
     };
   });
+  const payments = fields.filter((f) => f.type === "payment");
+  if (payments.length > 1) throw new Error("هر بخش فقط یک فیلد «پرداخت» می‌تواند داشته باشد");
+  if (payments.length === 1) {
+    if (patientLink === "none") throw new Error("فیلد «پرداخت» فقط در بخشی که به بیمار وصل است کار می‌کند");
+    if (!fields.some((f) => f.type === "service")) throw new Error("برای فیلد «پرداخت»، دست‌کم یک فیلد «خدمت» هم لازم است");
+  }
   if (fields.some((f) => f.reminder) && patientLink === "none") {
     throw new Error("یادآوری پیامکی فقط وقتی کار می‌کند که بخش به بیمار وصل باشد");
   }
@@ -334,6 +347,42 @@ export function normalizeValues(section: CustomSection, raw: unknown): Record<st
       case "checkbox":
         out[f.key] = v === true || v === "true" || v === 1;
         break;
+      case "service": {
+        // {id, price}؛ نام و قیمت پیش‌فرض را مسیر ثبت از جدول خدمات می‌خواند
+        const o = (typeof v === "object" ? v : { id: v }) as Record<string, unknown>;
+        const id = Math.round(Number(o.id));
+        if (!(id > 0)) {
+          if (f.required) throw new Error(`«${f.label}» را انتخاب کنید`);
+          break;
+        }
+        const priceRaw = o.price === undefined || o.price === null || o.price === "" ? null : Number(toLatinDigits(String(o.price)).replace(/[,٬\s]/g, ""));
+        if (priceRaw !== null && (!Number.isFinite(priceRaw) || priceRaw < 0)) throw new Error(`«${f.label}»: قیمت درست نیست`);
+        out[f.key] = { id, price: priceRaw === null ? null : Math.round(priceRaw) };
+        break;
+      }
+      case "staff": {
+        const o = (typeof v === "object" ? v : { id: v }) as Record<string, unknown>;
+        const id = Math.round(Number(o.id));
+        if (!(id > 0)) {
+          if (f.required) throw new Error(`«${f.label}» را انتخاب کنید`);
+          break;
+        }
+        out[f.key] = { id };
+        break;
+      }
+      case "payment": {
+        // {record, amount, method}؛ فقط وقتی «record» روشن است در صندوق ثبت می‌شود
+        const o = (typeof v === "object" ? v : {}) as Record<string, unknown>;
+        if (!o.record) {
+          if (f.required) throw new Error(`«${f.label}»: پرداخت را ثبت کنید`);
+          break;
+        }
+        const amount = Number(toLatinDigits(String(o.amount ?? "")).replace(/[,٬\s]/g, ""));
+        if (!Number.isFinite(amount) || amount < 0) throw new Error(`«${f.label}»: مبلغ درست نیست`);
+        const method = (PAYMENT_METHODS as readonly string[]).includes(String(o.method)) ? String(o.method) : "cash";
+        out[f.key] = { record: true, amount: Math.round(amount), method };
+        break;
+      }
       case "photo": {
         const arr = (Array.isArray(v) ? v : [v]).map(String).filter((s) => PHOTO_NAME.test(s));
         if (arr.length > MAX_PHOTOS_PER_FIELD) throw new Error(`«${f.label}»: حداکثر ${MAX_PHOTOS_PER_FIELD} عکس`);
@@ -347,9 +396,17 @@ export function normalizeValues(section: CustomSection, raw: unknown): Record<st
 }
 
 /** Text of one value for CSV, search and SMS. */
+const METHOD_LABELS: Record<string, string> = { cash: "نقد", card: "کارت", transfer: "کارت به کارت", insurance: "بیمه" };
+
 export function valueText(f: SectionField, v: unknown): string {
   if (v === undefined || v === null || v === "") return "";
   if (f.type === "checkbox") return v ? "بله" : "خیر";
+  if (f.type === "service" || f.type === "staff" || f.type === "payment") {
+    const o = (v ?? {}) as { name?: string; price?: number | null; amount?: number; method?: string };
+    if (f.type === "service") return [o.name ?? "", o.price != null ? `${o.price.toLocaleString("en-US")} تومان` : ""].filter(Boolean).join(" — ");
+    if (f.type === "staff") return o.name ?? "";
+    return `${(o.amount ?? 0).toLocaleString("en-US")} تومان (${METHOD_LABELS[o.method ?? ""] ?? o.method ?? ""})`;
+  }
   if (Array.isArray(v)) return f.type === "photo" ? `${v.length} عکس` : v.join("، ");
   return String(v);
 }
@@ -367,6 +424,21 @@ export interface SectionTemplate {
 }
 
 export const SECTION_TEMPLATES: SectionTemplate[] = [
+  {
+    id: "service_visit",
+    name: "خدمات ویژه با پرداخت",
+    icon: "sparkles",
+    description: "انتخاب مراجع، خدمت، قیمت و پزشک؛ پرداخت مستقیم در صندوق ثبت می‌شود",
+    patientLink: "required",
+    fields: [
+      { label: "خدمت", type: "service", required: true },
+      { label: "انجام‌دهنده", type: "staff" },
+      { label: "ناحیه", type: "text" },
+      { label: "عکس", type: "photo", showInList: false },
+      { label: "توضیحات", type: "textarea", showInList: false },
+      { label: "پرداخت", type: "payment" },
+    ],
+  },
   {
     id: "moles",
     name: "خال‌ها و ضایعات پوستی",

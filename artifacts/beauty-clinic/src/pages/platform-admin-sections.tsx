@@ -589,6 +589,18 @@ function FieldEditor({
             <Label className="text-xs">راهنما زیر فیلد (اختیاری)</Label>
             <Input value={f.help} onChange={(e) => onChange({ help: e.target.value })} maxLength={120} />
           </div>
+          {f.type === "service" && (
+            <p className="rounded-lg bg-muted/60 p-2 text-[11px] text-muted-foreground">فهرست خدمات و قیمت‌ها از صفحهٔ «خدمات» همان مطب خوانده می‌شود؛ قیمت در فرم قابل تغییر است.</p>
+          )}
+          {f.type === "staff" && (
+            <p className="rounded-lg bg-muted/60 p-2 text-[11px] text-muted-foreground">از فهرست «کارمندان» همان مطب. اگر فیلد «پرداخت» هم باشد، کمیسیون انجام‌دهنده مثل صندوق حساب می‌شود.</p>
+          )}
+          {f.type === "payment" && (
+            <p className="rounded-lg bg-primary/10 p-2 text-[11px]">
+              در فرم، با روشن کردن «ثبت در صندوق»، یک نوبتِ انجام‌شده با خدمت و پزشک انتخابی ساخته و پرداخت در صندوق ثبت می‌شود
+              (رسید پیامکی، باشگاه مشتریان، کمیسیون و گزارش‌ها مثل خود صندوق). بخش باید به بیمار وصل باشد و یک فیلد «خدمت» داشته باشد.
+            </p>
+          )}
           <div className="flex flex-wrap gap-4">
             <label className="flex items-center gap-2 text-xs"><Switch checked={f.required} onCheckedChange={(on) => onChange({ required: on })} /> اجباری</label>
             <label className="flex items-center gap-2 text-xs"><Switch checked={f.showInList} onCheckedChange={(on) => onChange({ showInList: on })} /> ستون فهرست</label>
@@ -665,7 +677,7 @@ function FormPreview({ draft }: { draft: Draft }) {
             <div className="grid h-16 w-16 place-items-center rounded-xl border-2 border-dashed text-[10px] text-muted-foreground">عکس</div>
           ) : (
             <div className="flex h-9 items-center rounded-md border bg-background px-3 text-xs text-muted-foreground">
-              {f.type === "select" ? f.options[0] ?? "انتخاب" : f.type === "date" ? "۱۴۰۵/۰۱/۰۱" : f.unit || ""}
+              {f.type === "select" ? f.options[0] ?? "انتخاب" : f.type === "date" ? "۱۴۰۵/۰۱/۰۱" : f.type === "service" ? "انتخاب خدمت — قیمت" : f.type === "staff" ? "انتخاب کارمند / پزشک" : f.type === "payment" ? "☐ همین الان در صندوق ثبت شود" : f.unit || ""}
             </div>
           )}
           {f.help && <p className="text-[11px] text-muted-foreground">{f.help}</p>}

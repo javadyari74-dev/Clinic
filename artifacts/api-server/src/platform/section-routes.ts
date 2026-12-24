@@ -6,7 +6,10 @@ import path from "node:path";
 import crypto from "node:crypto";
 import express, { Router, type IRouter, type Request, type Response } from "express";
 import { and, desc, eq, gte, inArray, like, lte, or, sql } from "drizzle-orm";
-import { currentDbPath, currentTenantId, customRecordsTable, db, patientsTable } from "@workspace/db";
+import { appointmentsTable, currentDbPath, currentTenantId, customRecordsTable, db, patientsTable, servicesTable, staffTable } from "@workspace/db";
+import { generateUniqueAppointmentCode } from "../lib/appointment-code";
+import { nextSessionNumber } from "../lib/appointment-details";
+import { recordPayment, sendPaymentError } from "../routes/payments";
 import { userAccess, userHasPermission } from "../lib/auth";
 import { logger } from "../lib/logger";
 import { LOCKED_MESSAGE } from "./features";
@@ -124,6 +127,118 @@ async function checkPatient(section: CustomSection, raw: unknown): Promise<numbe
   return id;
 }
 
+// ── Links to the clinic's own data: services, staff and the cash register ──────────
+class SaveError extends Error {}
+
+type LinkedPayment = { amount: number; method: string; paymentId: number; appointmentId: number; paidAt: number };
+
+/**
+ * Fills in names for service/staff fields and, for a «payment» field that asks to be recorded,
+ * creates a completed appointment and records the payment in صندوق (with all its usual effects:
+ * receipt SMS, loyalty, commissions, reports). A payment already recorded for this record is kept
+ * as it was: changing it is done in صندوق.
+ */
+async function resolveLinks(
+  section: CustomSection,
+  data: Record<string, unknown>,
+  oldData: Record<string, unknown>,
+  patientId: number | null,
+  user: Access | null,
+): Promise<{ pay: (() => Promise<void>) | null }> {
+  for (const f of section.fields) {
+    const v = data[f.key] as Record<string, unknown> | undefined;
+    if (f.type === "service" && v) {
+      const svc = await db.select({ id: servicesTable.id, name: servicesTable.name, price: servicesTable.price }).from(servicesTable).where(eq(servicesTable.id, Number(v.id))).get();
+      if (!svc) throw new SaveError(`«${f.label}»: خدمت پیدا نشد`);
+      data[f.key] = { id: svc.id, name: svc.name, price: v.price == null ? svc.price : Number(v.price) };
+    }
+    if (f.type === "staff" && v) {
+      const st = await db.select({ id: staffTable.id, name: staffTable.name }).from(staffTable).where(eq(staffTable.id, Number(v.id))).get();
+      if (!st) throw new SaveError(`«${f.label}»: کارمند پیدا نشد`);
+      data[f.key] = { id: st.id, name: st.name };
+    }
+  }
+  const payField = section.fields.find((f) => f.type === "payment");
+  if (!payField) return { pay: null };
+  const old = oldData[payField.key] as LinkedPayment | undefined;
+  if (old?.paymentId) {
+    data[payField.key] = old; // already in صندوق: kept as it was
+    return { pay: null };
+  }
+  const want = data[payField.key] as { record?: boolean; amount: number; method: string } | undefined;
+  if (!want?.record) {
+    delete data[payField.key];
+    return { pay: null };
+  }
+  if (!user || !userHasPermission(user, "payments")) throw new SaveError("برای ثبت پرداخت در صندوق، دسترسی «صندوق» لازم است");
+  if (!patientId) throw new SaveError("برای ثبت پرداخت، بیمار را انتخاب کنید");
+  const svcField = section.fields.find((f) => f.type === "service" && data[f.key]);
+  if (!svcField) throw new SaveError("برای ثبت پرداخت، خدمت را انتخاب کنید");
+  const svc = data[svcField.key] as { id: number; name: string; price: number };
+  if (want.amount > svc.price) throw new SaveError("مبلغ پرداخت از قیمت خدمت بیشتر است");
+  const staffField = section.fields.find((f) => f.type === "staff" && data[f.key]);
+  const staffId = staffField ? (data[staffField.key] as { id: number }).id : null;
+  const patient = await db.select({ name: patientsTable.name }).from(patientsTable).where(eq(patientsTable.id, patientId)).get();
+
+  // پرداخت پس از همهٔ بررسی‌ها، درست پیش از ذخیرهٔ رکورد ثبت می‌شود
+  const pay = async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const appointmentCode = await generateUniqueAppointmentCode();
+    const appt = await db.transaction(async (tx) => {
+      const sessionNumber = await nextSessionNumber(tx, patientId, svc.id);
+      const [created] = await tx
+        .insert(appointmentsTable)
+        .values({
+          patientId, serviceId: svc.id, staffId, scheduledAt: now, status: "scheduled", price: svc.price,
+          originalPrice: svc.price, sessionNumber, appointmentCode, notes: `ثبت از بخش «${section.name}»`,
+        })
+        .returning();
+      return created;
+    });
+    try {
+      const payment = await recordPayment(
+        {
+          appointmentId: appt.id, originalAmount: svc.price, amount: want.amount, method: want.method,
+          patientName: patient?.name, serviceName: svc.name, sessionNumber: appt.sessionNumber ?? undefined,
+          notes: `بخش «${section.name}»`,
+        },
+        now,
+      );
+      data[payField.key] = { amount: payment.amount, method: payment.method, paymentId: payment.id, appointmentId: appt.id, paidAt: payment.paidAt } satisfies LinkedPayment;
+    } catch (err) {
+      await db.delete(appointmentsTable).where(eq(appointmentsTable.id, appt.id));
+      throw err;
+    }
+  };
+  return { pay };
+}
+
+function sendSaveError(err: unknown, res: Response): boolean {
+  if (err instanceof SaveError) {
+    res.status(400).json({ message: err.message });
+    return true;
+  }
+  // خطاهای صندوق ({error}) را به شکل پیام این بخش برمی‌گرداند
+  const fake = { status: (c: number) => ({ json: (b: { error?: string }) => void res.status(c).json({ message: b.error }) }) } as unknown as Response;
+  return sendPaymentError(err, fake);
+}
+
+// خدمات و کارمندان فعال برای فرم‌های این بخش (کارمندی که دسترسی «خدمات» ندارد هم بتواند انتخاب کند)
+router.get("/custom-sections/:key/options", async (req, res) => {
+  const section = await openSection(req, res);
+  if (!section) return;
+  const services = section.fields.some((f) => f.type === "service")
+    ? await db.select({ id: servicesTable.id, name: servicesTable.name, price: servicesTable.price, category: servicesTable.category })
+        .from(servicesTable).where(eq(servicesTable.isActive, true)).orderBy(servicesTable.name).all()
+    : [];
+  const staff = section.fields.some((f) => f.type === "staff")
+    ? await db.select({ id: staffTable.id, name: staffTable.name, role: staffTable.role })
+        .from(staffTable).where(eq(staffTable.isActive, true)).orderBy(staffTable.name).all()
+    : [];
+  const user = await currentAccess(req);
+  res.json({ services, staff, canPay: !!user && userHasPermission(user, "payments") });
+});
+
 // ── Sections this user can open ─────────────────────────────────────────────────
 router.get("/custom-sections", async (req, res) => {
   const tenantId = currentTenantId();
@@ -219,6 +334,13 @@ router.post("/custom-sections/:key/records", async (req, res) => {
   } catch (err) {
     return void res.status(400).json({ message: (err as Error).message });
   }
+  try {
+    const { pay } = await resolveLinks(section, data, {}, patientId, await currentAccess(req));
+    if (pay) await pay();
+  } catch (err) {
+    if (sendSaveError(err, res)) return;
+    throw err;
+  }
   const now = Math.floor(Date.now() / 1000);
   const [row] = await db
     .insert(customRecordsTable)
@@ -252,6 +374,13 @@ router.put("/custom-sections/:key/records/:id", async (req, res) => {
     oldData = JSON.parse(old.data);
   } catch {
     /* empty */
+  }
+  try {
+    const { pay } = await resolveLinks(section, data, oldData, patientId, await currentAccess(req));
+    if (pay) await pay();
+  } catch (err) {
+    if (sendSaveError(err, res)) return;
+    throw err;
   }
   const active = new Set(section.fields.map((f) => f.key));
   const kept = Object.fromEntries(Object.entries(oldData).filter(([k]) => !active.has(k)));

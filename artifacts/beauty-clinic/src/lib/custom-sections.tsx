@@ -7,7 +7,8 @@ import {
 import { API_BASE } from "@/hooks/use-platform";
 
 export type FieldType =
-  | "text" | "textarea" | "number" | "money" | "date" | "select" | "multiselect" | "checkbox" | "photo" | "phone";
+  | "text" | "textarea" | "number" | "money" | "date" | "select" | "multiselect" | "checkbox" | "photo" | "phone"
+  | "service" | "staff" | "payment";
 
 export interface FieldReminder {
   enabled: boolean;
@@ -67,7 +68,15 @@ export const FIELD_TYPE_LABELS: Record<FieldType, string> = {
   checkbox: "بله/خیر",
   photo: "عکس",
   phone: "شماره تلفن",
+  service: "خدمت (از فهرست خدمات)",
+  staff: "کارمند / پزشک",
+  payment: "پرداخت (ثبت در صندوق)",
 };
+
+export const PAYMENT_METHOD_LABELS: Record<string, string> = { cash: "نقد", card: "کارت", transfer: "کارت به کارت", insurance: "بیمه" };
+
+export interface LinkedService { id: number; name?: string; price?: number | null }
+export interface LinkedPayment { amount: number; method: string; paymentId?: number; appointmentId?: number; record?: boolean }
 
 export const SECTION_ICON_MAP: Record<string, React.ElementType> = {
   clipboard: ClipboardList,
@@ -122,6 +131,16 @@ export function valueText(f: SectionField, v: unknown): string {
       return Array.isArray(v) && v.length ? `${faDigits(String(v.length))} عکس` : "";
     case "phone":
       return faDigits(String(v));
+    case "service": {
+      const o = v as LinkedService;
+      return [o.name ?? "", o.price != null ? `${faDigits(Number(o.price).toLocaleString("en-US"))} تومان` : ""].filter(Boolean).join(" — ");
+    }
+    case "staff":
+      return (v as { name?: string }).name ?? "";
+    case "payment": {
+      const o = v as LinkedPayment;
+      return `${faDigits(Number(o.amount ?? 0).toLocaleString("en-US"))} تومان، ${PAYMENT_METHOD_LABELS[o.method] ?? o.method}${o.paymentId ? " (در صندوق)" : ""}`;
+    }
     default:
       return String(v);
   }
