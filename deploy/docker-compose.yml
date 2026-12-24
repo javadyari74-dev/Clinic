@@ -1,9 +1,12 @@
-# Online server with automatic HTTPS (Caddy gets a free certificate for DOMAIN).
-#   cp deploy/.env.example deploy/.env   # then fill it in
-#   docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
+# Online server with automatic HTTPS (Caddy gets a free certificate for DOMAIN;
+# DOMAIN=:80 serves plain http on the server's IP until you have a domain).
+# Easiest: sudo bash deploy/install.sh   (see deploy/README.md)
 services:
   app:
-    build: ..
+    build:
+      context: ..
+      args:
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org/}
     restart: unless-stopped
     env_file: .env
     environment:

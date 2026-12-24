@@ -276,3 +276,45 @@ describe("central SMS panel", () => {
     expect((await api("POST", "/sms/send", { message: "سلام", patientIds: [1] }, clinicB.token)).status).toBe(402);
   });
 });
+
+describe("platform admin management", () => {
+  async function adminLogin(username = "owner", password = "very-long-password") {
+    return (await api("POST", "/platform-admin/login", { username, password })).body.token as string;
+  }
+
+  it("creates a clinic for a customer, who then logs in with an SMS code", async () => {
+    const t = await adminLogin();
+    const r = await api("POST", "/platform-admin/tenants", { name: "مطب مشتری", ownerPhone: "۰۹۱۲۰۰۰۰۰۰۳" }, t);
+    expect(r.status).toBe(201);
+    expect(r.body.code).toMatch(/^\d{6}$/);
+    expect((await api("POST", "/platform-admin/tenants", { name: "تکراری", ownerPhone: "09120000003" }, t)).status).toBe(409);
+
+    const code = await getCode("09120000003");
+    const v = await api("POST", "/platform/otp/verify", { phone: "09120000003", code });
+    expect(v.body.needsSignup).toBe(false);
+    expect(v.body.clinic.name).toBe("مطب مشتری");
+  });
+
+  it("adds and removes other admins; a removed admin is locked out at once", async () => {
+    const t = await adminLogin();
+    expect((await api("POST", "/platform-admin/admins", { username: "support", password: "short" }, t)).status).toBe(400);
+    expect((await api("POST", "/platform-admin/admins", { username: "support", password: "support-password-1" }, t)).status).toBe(201);
+    const supportToken = await adminLogin("support", "support-password-1");
+    expect((await api("GET", "/platform-admin/tenants", undefined, supportToken)).status).toBe(200);
+
+    const list = await api("GET", "/platform-admin/admins", undefined, t);
+    const me = list.body.find((a: any) => a.isMe);
+    const support = list.body.find((a: any) => a.username === "support");
+    expect((await api("DELETE", `/platform-admin/admins/${me.id}`, undefined, t)).status).toBe(400);
+    expect((await api("DELETE", `/platform-admin/admins/${support.id}`, undefined, t)).status).toBe(204);
+    expect((await api("GET", "/platform-admin/tenants", undefined, supportToken)).status).toBe(401);
+  });
+
+  it("changes the admin's own password", async () => {
+    const t = await adminLogin();
+    expect((await api("PUT", "/platform-admin/password", { currentPassword: "wrong", newPassword: "new-long-password-1" }, t)).status).toBe(400);
+    expect((await api("PUT", "/platform-admin/password", { currentPassword: "very-long-password", newPassword: "new-long-password-1" }, t)).status).toBe(200);
+    expect((await api("POST", "/platform-admin/login", { username: "owner", password: "very-long-password" })).status).toBe(401);
+    expect(await adminLogin("owner", "new-long-password-1")).toBeTruthy();
+  });
+});

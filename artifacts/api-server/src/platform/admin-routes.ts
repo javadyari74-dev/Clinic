@@ -10,9 +10,9 @@ import { SMS_SETTING_KEYS } from "../lib/sms";
 import { OWNER_REPORT_KEYS } from "../lib/owner-report";
 import { FEATURES, FEATURE_KEYS, deletePlan, effectivePlan, getPlan, listPlans, savePlan, type Plan } from "./plans";
 import { PLATFORM_SMS_KEYS, platformPanel, smsUsedThisMonth } from "./central-sms";
-import { getTenant, withClinic, type TenantRow } from "./tenants";
+import { createTenant, getTenant, getTenantByOwnerPhone, withClinic, type TenantRow } from "./tenants";
 import { exec, getPlatformSetting, q, q1, setPlatformSetting } from "./store";
-import { sendWithPanel } from "../lib/sms";
+import { normalizePhone, sendWithPanel } from "../lib/sms";
 
 const SECRET = process.env.JWT_SECRET ?? process.env.SESSION_SECRET ?? "dev-only-insecure-secret";
 
@@ -38,15 +38,24 @@ export async function ensurePlatformAdmin(): Promise<void> {
 
 function requirePlatformAdmin(req: Request, res: Response, next: NextFunction): void {
   const header = req.headers.authorization;
+  const deny = () => void res.status(401).json({ message: "ورود مدیر سامانه لازم است" });
+  let payload: Partial<AdminToken>;
   try {
     if (!header?.startsWith("Bearer ")) throw new Error("no token");
-    const payload = jwt.verify(header.slice(7), SECRET) as Partial<AdminToken>;
+    payload = jwt.verify(header.slice(7), SECRET) as Partial<AdminToken>;
     if (payload.pa !== true) throw new Error("not an admin token");
-    (req as Request & { platformAdmin?: string }).platformAdmin = payload.username;
-    next();
   } catch {
-    res.status(401).json({ message: "ورود مدیر سامانه لازم است" });
+    deny();
+    return;
   }
+  // A removed admin's token stops working at once, not when it expires.
+  q1<{ username: string }>("SELECT username FROM platform_admins WHERE id = ?", [Number(payload.sub)])
+    .then((admin) => {
+      if (!admin) return deny();
+      (req as Request & { platformAdmin?: string }).platformAdmin = admin.username;
+      next();
+    })
+    .catch(next);
 }
 
 const router: IRouter = Router();
@@ -129,6 +138,28 @@ router.get("/platform-admin/tenants", async (req, res) => {
   res.json(await Promise.all(rows.map(tenantSummary)));
 });
 
+// A clinic created for a customer: they log in with this mobile number and an SMS code.
+router.post("/platform-admin/tenants", async (req, res) => {
+  const name = String(req.body?.name ?? "").trim();
+  const phone = normalizePhone(String(req.body?.ownerPhone ?? "").replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))));
+  if (name.length < 2 || name.length > 80) return void res.status(400).json({ message: "نام مطب را وارد کنید (۲ تا ۸۰ حرف)" });
+  if (!phone) return void res.status(400).json({ message: "شمارهٔ موبایل مدیر مطب معتبر نیست" });
+  if (await getTenantByOwnerPhone(phone)) return void res.status(409).json({ message: "برای این شماره قبلاً مطب ثبت شده است" });
+  const admin = (req as Request & { platformAdmin?: string }).platformAdmin;
+  let tenant: TenantRow;
+  try {
+    tenant = await createTenant({ name, ownerPhone: phone });
+  } catch (err) {
+    logger.error({ err }, "Creating a clinic from the admin panel failed");
+    return void res.status(500).json({ message: "ساخت مطب انجام نشد" });
+  }
+  await exec("INSERT INTO subscription_events (tenant_id, plan_key, source, note) VALUES (?, NULL, 'admin', ?)", [
+    tenant.id,
+    `ساخته‌شده توسط ${admin}`,
+  ]);
+  res.status(201).json(await tenantSummary(tenant));
+});
+
 router.get("/platform-admin/stats", async (_req, res) => {
   const now = Math.floor(Date.now() / 1000);
   const total = await q1<{ n: number }>("SELECT COUNT(*) AS n FROM tenants");
@@ -191,6 +222,40 @@ router.put("/platform-admin/tenants/:id", async (req, res) => {
     );
   }
   res.json(await tenantSummary((await getTenant(id))!));
+});
+
+// ── Platform admins (you and your support staff) ────────────────────────────────
+router.get("/platform-admin/admins", async (req, res) => {
+  const me = (req as Request & { platformAdmin?: string }).platformAdmin;
+  const rows = await q<{ id: number; username: string; created_at: number }>(
+    "SELECT id, username, created_at FROM platform_admins ORDER BY id",
+  );
+  res.json(rows.map((r) => ({ id: r.id, username: r.username, createdAt: r.created_at, isMe: r.username === me })));
+});
+
+router.post("/platform-admin/admins", async (req, res) => {
+  const username = String(req.body?.username ?? "").trim().toLowerCase();
+  const password = String(req.body?.password ?? "");
+  if (!/^[a-z0-9_.-]{3,40}$/.test(username)) {
+    return void res.status(400).json({ message: "نام کاربری: ۳ تا ۴۰ حرف انگلیسی کوچک، عدد، نقطه، خط تیره یا _" });
+  }
+  if (password.length < 10) return void res.status(400).json({ message: "رمز باید دست‌کم ۱۰ حرف باشد" });
+  if (await q1("SELECT id FROM platform_admins WHERE username = ?", [username])) {
+    return void res.status(409).json({ message: "این نام کاربری وجود دارد" });
+  }
+  await exec("INSERT INTO platform_admins (username, password_hash) VALUES (?, ?)", [username, await bcrypt.hash(password, 12)]);
+  logger.info({ username, by: (req as Request & { platformAdmin?: string }).platformAdmin }, "Platform admin added");
+  res.status(201).json({ ok: true });
+});
+
+router.delete("/platform-admin/admins/:id", async (req, res) => {
+  const me = (req as Request & { platformAdmin?: string }).platformAdmin;
+  const target = await q1<{ id: number; username: string }>("SELECT id, username FROM platform_admins WHERE id = ?", [Number(req.params.id)]);
+  if (!target) return void res.status(404).json({ message: "پیدا نشد" });
+  if (target.username === me) return void res.status(400).json({ message: "حساب خودتان را نمی‌توانید حذف کنید" });
+  await exec("DELETE FROM platform_admins WHERE id = ?", [target.id]);
+  logger.info({ username: target.username, by: me }, "Platform admin removed");
+  res.status(204).end();
 });
 
 // ── Plans ─────────────────────────────────────────────────────────────────────
