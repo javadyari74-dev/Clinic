@@ -17,7 +17,9 @@ import { useToast } from "@/hooks/use-toast";
 import { fetchJson, FEATURE_LABELS } from "@/hooks/use-platform";
 import { formatShamsiDate, toPersianDigits } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { Building2, ChevronLeft, ChevronRight, Crown, LogOut, MessageSquare, Plus, Search, Settings, ShieldCheck, Trash2 } from "lucide-react";
+import { Building2, ChevronLeft, ChevronRight, Crown, LayoutGrid, LogOut, Megaphone, MessageSquare, Plus, Search, Settings, ShieldCheck, Trash2, Wallet } from "lucide-react";
+import { MenuTab, SectionsTab } from "./platform-admin-sections";
+import { AnnouncementsTab, BackupsCard, SalesTab } from "./platform-admin-business";
 
 const TOKEN_KEY = "platform_admin_token";
 
@@ -70,6 +72,7 @@ interface PlatformSettings {
   smsFrom: string;
   smsSendMode: "normal" | "pattern";
   patterns: Record<string, string>;
+  paymentInfo: string;
 }
 
 const PATTERN_LABELS: Record<string, string> = {
@@ -597,6 +600,7 @@ const SETTINGS_SECTIONS = [
   { key: "app", label: "برنامه" },
   { key: "admins", label: "مدیران" },
   { key: "password", label: "رمز" },
+  { key: "backup", label: "پشتیبان" },
 ] as const;
 
 function SettingsTab({ api }: { api: Api }) {
@@ -646,7 +650,7 @@ function SettingsTab({ api }: { api: Api }) {
   return (
     <div className="space-y-3">
       {/* Phones: one section at a time, so nothing falls below the screen */}
-      <div className="grid grid-cols-4 gap-1 rounded-full bg-muted p-1 md:hidden">
+      <div className="grid grid-cols-5 gap-1 rounded-full bg-muted p-1 md:hidden">
         {SETTINGS_SECTIONS.map((x) => (
           <button
             key={x.key}
@@ -670,7 +674,11 @@ function SettingsTab({ api }: { api: Api }) {
             <Label className="text-xs">تلفن پشتیبانی / فروش (در صفحهٔ اشتراک)</Label>
             <Input value={v.supportPhone} onChange={(e) => set("supportPhone", e.target.value)} dir="ltr" />
           </div>
-          <Button size="sm" disabled={busy} onClick={() => save({ appName: v.appName, supportPhone: v.supportPhone })}>ذخیره</Button>
+          <div className="space-y-1">
+            <Label className="text-xs">اطلاعات پرداخت کارت‌به‌کارت (در صفحهٔ خرید اشتراک مطب)</Label>
+            <Textarea rows={2} value={v.paymentInfo ?? ""} onChange={(e) => set("paymentInfo", e.target.value)} placeholder="شمارهٔ کارت ۶۰۳۷-…  به نام …" maxLength={400} />
+          </div>
+          <Button size="sm" disabled={busy} onClick={() => save({ appName: v.appName, supportPhone: v.supportPhone, paymentInfo: v.paymentInfo ?? "" })}>ذخیره</Button>
         </CardContent>
       </Card>
 
@@ -734,6 +742,7 @@ function SettingsTab({ api }: { api: Api }) {
 
       <div className={cn(section !== "admins" && "hidden md:block")}><AdminsCard api={api} /></div>
       <div className={cn(section !== "password" && "hidden md:block")}><PasswordCard api={api} /></div>
+      <div className={cn(section !== "backup" && "hidden md:block")}><BackupsCard api={api} /></div>
 
       <PatternsDialog
         open={patternsOpen}
@@ -894,9 +903,29 @@ function PatternsDialog({ open, initial, busy, onClose, onSave }: {
 
 const TABS = [
   { key: "tenants", label: "مطب‌ها", icon: Building2 },
+  { key: "sections", label: "بخش‌ها و منو", icon: LayoutGrid },
+  { key: "sales", label: "فروش", icon: Wallet },
+  { key: "announcements", label: "اطلاعیه", icon: Megaphone },
   { key: "plans", label: "پلن‌ها", icon: Crown },
   { key: "settings", label: "تنظیمات", icon: Settings },
 ] as const;
+
+// بخش‌های دلخواه و چیدمان منو در یک تب، با انتخاب‌گر بالای صفحه
+function SectionsAndMenu({ api }: { api: Api }) {
+  const [view, setView] = useState<"sections" | "menu">("sections");
+  return (
+    <div className="flex h-full flex-col gap-3">
+      <div className="grid w-full max-w-xs grid-cols-2 gap-1 self-start rounded-full bg-muted p-1">
+        {([["sections", "بخش‌های ویژه"], ["menu", "چیدمان منو"]] as const).map(([k, label]) => (
+          <button key={k} type="button" onClick={() => setView(k)} className={cn("rounded-full py-1 text-xs", view === k ? "bg-background font-bold shadow" : "text-muted-foreground")}>
+            {label}
+          </button>
+        ))}
+      </div>
+      <div className="min-h-0 flex-1">{view === "sections" ? <SectionsTab api={api} /> : <MenuTab api={api} />}</div>
+    </div>
+  );
+}
 
 export default function PlatformAdmin() {
   const api = useAdminApi();
@@ -908,13 +937,13 @@ export default function PlatformAdmin() {
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-muted/30" dir="rtl">
       <header className="flex items-center gap-3 border-b bg-background px-4 py-2">
-        <ShieldCheck className="h-5 w-5 text-primary" />
-        <span className="font-bold">مدیریت سامانه</span>
-        <nav className="mr-4 flex gap-1">
+        <ShieldCheck className="h-5 w-5 shrink-0 text-primary" />
+        <span className="hidden font-bold lg:inline">مدیریت سامانه</span>
+        <nav className="flex gap-0.5 sm:gap-1 lg:mr-4">
           {TABS.map((t) => (
             <Button key={t.key} size="sm" variant={tab === t.key ? "default" : "ghost"} onClick={() => setTab(t.key)}>
               <t.icon className="h-4 w-4" />
-              <span className="hidden sm:inline">{t.label}</span>
+              <span className="hidden md:inline">{t.label}</span>
             </Button>
           ))}
         </nav>
@@ -924,6 +953,9 @@ export default function PlatformAdmin() {
       </header>
       <main className="mx-auto min-h-0 w-full max-w-6xl flex-1 overflow-hidden p-4">
         {tab === "tenants" && <TenantsTab api={api} />}
+        {tab === "sections" && <SectionsAndMenu api={api} />}
+        {tab === "sales" && <SalesTab api={api} />}
+        {tab === "announcements" && <AnnouncementsTab api={api} />}
         {tab === "plans" && <PlansTab api={api} />}
         {tab === "settings" && <SettingsTab api={api} />}
       </main>

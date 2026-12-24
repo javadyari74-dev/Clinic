@@ -43,6 +43,10 @@ export interface ClinicMe {
   };
   features?: { key: string; label: string; core: boolean }[];
   plans?: PlanSummary[];
+  supportPhone?: string;
+  paymentInfo?: string;
+  menu?: { order: string[]; hidden: string[]; labels: Record<string, string> };
+  announcements?: { id: number; title: string; body: string; level: "info" | "success" | "warning"; createdAt: number }[];
 }
 
 /** Which plan feature each menu section belongs to (online version). */
@@ -140,4 +144,16 @@ export function useFeatureLock(): (feature: string | undefined) => boolean {
     if (!features) return false; // still loading: the server still enforces it
     return !features.includes(feature);
   };
+}
+
+/** Custom sections the admin built that this clinic sees (online version). */
+export function useCustomSections() {
+  const { user } = useAuth();
+  const info = usePlatformInfo();
+  return useQuery({
+    queryKey: ["/api/custom-sections"],
+    queryFn: () => customFetch<import("@/lib/custom-sections").ClinicSection[]>("/api/custom-sections"),
+    enabled: Boolean(user) && info.data?.multiTenant === true,
+    staleTime: 5 * 60_000,
+  });
 }

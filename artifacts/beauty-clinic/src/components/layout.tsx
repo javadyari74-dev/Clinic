@@ -30,20 +30,23 @@ import {
   History,
   Lock,
   Crown,
+  X,
+  Megaphone,
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { customFetch } from "@workspace/api-client-react";
 import { cn } from "@/lib/utils";
 import { formatShamsiDate } from "@/lib/format";
 import { Button } from "@/components/ui/button";
-import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { useState, useEffect } from "react";
 import { GlobalSearch } from "./global-search";
 import { useAuth, type Permission, type AuthUser } from "@/hooks/use-auth";
 import { prefetchRoute } from "@/lib/page-loaders";
-import { PERMISSION_FEATURE, useClinicName, useFeatureLock, useIsOnline } from "@/hooks/use-platform";
+import { PERMISSION_FEATURE, useClinic, useClinicName, useCustomSections, useFeatureLock, useIsOnline } from "@/hooks/use-platform";
+import { sectionHref, sectionIcon } from "@/lib/custom-sections";
 
-export type NavGroup = "daily" | "finance" | "services" | "clients" | "admin";
+export type NavGroup = "daily" | "custom" | "finance" | "services" | "clients" | "admin";
 
 export interface NavItem {
   href: string;
@@ -55,6 +58,10 @@ export interface NavItem {
   adminOnly?: boolean;
   /** Only in the online (multi-clinic) version */
   onlineOnly?: boolean;
+  /** Key in the admin's menu layout (href for built-in items, cs:<key> for custom sections) */
+  menuKey?: string;
+  /** Custom section locked by the clinic's plan */
+  lockedSection?: boolean;
 }
 
 // ترتیب بخش‌های منو؛ کاربر می‌تواند هر بخش را باز/بسته کند (در همین مرورگر به خاطر سپرده می‌شود)
@@ -155,6 +162,52 @@ function LastBackupLine({ enabled }: { enabled: boolean }) {
   );
 }
 
+const DISMISSED_KEY = "clinic_dismissed_announcements";
+
+// اطلاعیه‌های مدیر سامانه بالای صفحه؛ هر کدام با ضربدر در همین مرورگر بسته می‌شود
+function Announcements() {
+  const clinic = useClinic();
+  const [dismissed, setDismissed] = useState<number[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(DISMISSED_KEY) ?? "[]");
+    } catch {
+      return [];
+    }
+  });
+  const list = (clinic.data?.announcements ?? []).filter((a) => !dismissed.includes(a.id));
+  if (list.length === 0) return null;
+  const close = (id: number) => {
+    const next = [...dismissed, id].slice(-100);
+    setDismissed(next);
+    try { localStorage.setItem(DISMISSED_KEY, JSON.stringify(next)); } catch { /* مهم نیست */ }
+  };
+  return (
+    <div className="mb-3 space-y-2">
+      {list.slice(0, 3).map((a) => (
+        <div
+          key={a.id}
+          className={cn(
+            "flex items-start gap-2 rounded-2xl border px-3 py-2 text-sm",
+            a.level === "warning" && "border-amber-300 bg-amber-50 text-amber-900",
+            a.level === "success" && "border-emerald-300 bg-emerald-50 text-emerald-900",
+            a.level === "info" && "border-sky-300 bg-sky-50 text-sky-900",
+          )}
+          role="status"
+        >
+          <Megaphone className="mt-0.5 h-4 w-4 shrink-0" />
+          <div className="min-w-0 flex-1">
+            <div className="font-bold">{a.title}</div>
+            {a.body && <div className="whitespace-pre-line text-xs opacity-90">{a.body}</div>}
+          </div>
+          <button type="button" onClick={() => close(a.id)} className="rounded-full p-1 hover:bg-black/5" aria-label="بستن">
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function Layout({ children }: { children: ReactNode }) {
   const [location] = useLocation();
   const [isMobileOpen, setIsMobileOpen] = useState(false);
@@ -167,10 +220,39 @@ export function Layout({ children }: { children: ReactNode }) {
   const online = useIsOnline();
   const clinicName = useClinicName();
   const isLocked = useFeatureLock();
-  const visibleItems = navItems.filter(item =>
-    (online || !item.onlineOnly) && canAccessNavItem(item, user?.role, hasPermission),
-  );
+  const clinic = useClinic();
+  const customSections = useCustomSections();
+  const menu = clinic.data?.menu;
+  const customItems: NavItem[] = (customSections.data ?? [])
+    .filter((s) => s.allowed)
+    .map((s) => ({
+      href: sectionHref(s.key),
+      label: s.name,
+      icon: sectionIcon(s.icon),
+      group: "custom" as const,
+      menuKey: `cs:${s.key}`,
+      lockedSection: s.locked,
+    }));
+  // چیدمان منوی مدیر سامانه: پنهان، تغییر نام و ترتیب (داخل هر بخش منو)
+  const orderIndex = new Map((menu?.order ?? []).map((k, i) => [k, i]));
+  const visibleItems = [...navItems, ...customItems]
+    .filter((item) => (online || !item.onlineOnly) && canAccessNavItem(item, user?.role, hasPermission))
+    .filter((item) => !menu?.hidden.includes(item.menuKey ?? item.href))
+    .map((item, i) => ({ item, i }))
+    .sort((a, b) => {
+      const ka = orderIndex.get(a.item.menuKey ?? a.item.href);
+      const kb = orderIndex.get(b.item.menuKey ?? b.item.href);
+      if (ka !== undefined && kb !== undefined) return ka - kb;
+      if (ka !== undefined) return -1;
+      if (kb !== undefined) return 1;
+      return a.i - b.i;
+    })
+    .map(({ item }) => {
+      const label = menu?.labels[item.menuKey ?? item.href];
+      return label ? { ...item, label } : item;
+    });
   const dailyItems = visibleItems.filter((i) => i.group === "daily");
+  const sectionItems = visibleItems.filter((i) => i.group === "custom");
 
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(loadOpenGroups);
   const toggleGroup = (key: string, open: boolean) => {
@@ -184,7 +266,7 @@ export function Layout({ children }: { children: ReactNode }) {
   const renderItem = (item: NavItem) => {
     const Icon = item.icon;
     const isActive = isActivePath(location, item.href);
-    const locked = isLocked(item.permission ? PERMISSION_FEATURE[item.permission] : undefined);
+    const locked = item.lockedSection || isLocked(item.permission ? PERMISSION_FEATURE[item.permission] : undefined);
     return (
       <Link
         key={item.href}
@@ -221,6 +303,12 @@ export function Layout({ children }: { children: ReactNode }) {
       </div>
       <nav className="flex-1 overflow-y-auto py-2 px-3 space-y-1">
         {dailyItems.map(renderItem)}
+        {sectionItems.length > 0 && (
+          <div className="pt-2">
+            <div className="px-4 py-1.5 text-xs font-semibold text-sidebar-foreground/60">بخش‌های ویژه</div>
+            <div className="space-y-1">{sectionItems.map(renderItem)}</div>
+          </div>
+        )}
         {navGroups.map((g) => {
           const items = visibleItems.filter((i) => i.group === g.key);
           if (items.length === 0) return null;
@@ -283,6 +371,7 @@ export function Layout({ children }: { children: ReactNode }) {
 
       <Sheet open={isMobileOpen} onOpenChange={setIsMobileOpen}>
         <SheetContent side="right" className="p-0 w-72 border-l-0 bg-sidebar text-sidebar-foreground" dir="rtl">
+          <SheetTitle className="sr-only">منو</SheetTitle>
           <SidebarContent />
         </SheetContent>
       </Sheet>
@@ -304,6 +393,7 @@ export function Layout({ children }: { children: ReactNode }) {
 
         <main className="flex-1 overflow-y-auto p-4 md:p-8 relative">
           <div className="mx-auto max-w-7xl h-full pb-20">
+            <Announcements />
             {children}
           </div>
         </main>

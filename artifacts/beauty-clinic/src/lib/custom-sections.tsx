@@ -1,0 +1,231 @@
+// بخش‌های دلخواه (نسخهٔ آنلاین): نوع‌ها، آیکون‌ها و ابزارهای مشترک صفحهٔ مطب و سازندهٔ بخش.
+import { useEffect, useState } from "react";
+import {
+  Activity, Camera, ClipboardList, Droplet, FileText, FlaskConical, Gift, Heart, Pill, ScanFace, Scissors,
+  Shield, Smile, Sparkles, Star, Stethoscope, Sun, Syringe, Thermometer, User, ImageOff,
+} from "lucide-react";
+import { API_BASE } from "@/hooks/use-platform";
+
+export type FieldType =
+  | "text" | "textarea" | "number" | "money" | "date" | "select" | "multiselect" | "checkbox" | "photo" | "phone";
+
+export interface FieldReminder {
+  enabled: boolean;
+  daysBefore: number;
+  text: string;
+  patternCode: string;
+}
+
+export interface SectionField {
+  key: string;
+  label: string;
+  type: FieldType;
+  required: boolean;
+  showInList: boolean;
+  options: string[];
+  help: string;
+  unit: string;
+  reminder: FieldReminder | null;
+}
+
+export type PatientLink = "none" | "optional" | "required";
+
+export interface SectionDef {
+  key: string;
+  name: string;
+  icon: string;
+  color: string;
+  description: string;
+  fields: SectionField[];
+  patientLink: PatientLink;
+}
+
+export interface ClinicSection extends SectionDef {
+  locked: boolean;
+  allowed: boolean;
+}
+
+export interface CustomRecord {
+  id: number;
+  sectionKey: string;
+  patientId: number | null;
+  patient: { id: number; name: string; phone: string; fileNumber: string } | null;
+  data: Record<string, unknown>;
+  createdBy: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export const FIELD_TYPE_LABELS: Record<FieldType, string> = {
+  text: "متن کوتاه",
+  textarea: "متن بلند",
+  number: "عدد",
+  money: "مبلغ (تومان)",
+  date: "تاریخ",
+  select: "انتخاب از فهرست",
+  multiselect: "چند انتخابی",
+  checkbox: "بله/خیر",
+  photo: "عکس",
+  phone: "شماره تلفن",
+};
+
+export const SECTION_ICON_MAP: Record<string, React.ElementType> = {
+  clipboard: ClipboardList,
+  stethoscope: Stethoscope,
+  syringe: Syringe,
+  sparkles: Sparkles,
+  heart: Heart,
+  droplet: Droplet,
+  sun: Sun,
+  scan: ScanFace,
+  camera: Camera,
+  "file-text": FileText,
+  flask: FlaskConical,
+  pill: Pill,
+  scissors: Scissors,
+  smile: Smile,
+  user: User,
+  star: Star,
+  activity: Activity,
+  thermometer: Thermometer,
+  shield: Shield,
+  gift: Gift,
+};
+
+export const sectionIcon = (name: string): React.ElementType => SECTION_ICON_MAP[name] ?? ClipboardList;
+
+export const sectionHref = (key: string) => `/s/${key}`;
+
+const faDigits = (s: string) => s.replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[Number(d)]);
+
+export function shamsi(iso: string): string {
+  const d = new Date(`${iso}T12:00:00Z`);
+  if (Number.isNaN(d.getTime())) return iso;
+  return new Intl.DateTimeFormat("fa-IR", { calendar: "persian", year: "numeric", month: "long", day: "numeric", timeZone: "UTC" }).format(d);
+}
+
+/** One value as text (table cells, print). */
+export function valueText(f: SectionField, v: unknown): string {
+  if (v === undefined || v === null || v === "") return "";
+  switch (f.type) {
+    case "checkbox":
+      return v ? "بله" : "خیر";
+    case "date":
+      return shamsi(String(v));
+    case "money":
+      return `${faDigits(Number(v).toLocaleString("en-US"))} تومان`;
+    case "number":
+      return `${faDigits(String(v))}${f.unit ? ` ${f.unit}` : ""}`;
+    case "multiselect":
+      return Array.isArray(v) ? v.join("، ") : String(v);
+    case "photo":
+      return Array.isArray(v) && v.length ? `${faDigits(String(v.length))} عکس` : "";
+    case "phone":
+      return faDigits(String(v));
+    default:
+      return String(v);
+  }
+}
+
+function authToken(): string | null {
+  return localStorage.getItem("clinic_auth_token");
+}
+
+/**
+ * Shrinks a photo in the browser before upload (longest side 1600px, JPEG),
+ * so one photo is about 150–300 KB whatever the phone camera gives.
+ */
+export async function compressImage(file: File, maxSide = 1600, quality = 0.8): Promise<Blob> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const i = new Image();
+      i.onload = () => resolve(i);
+      i.onerror = () => reject(new Error("این فایل عکس نیست"));
+      i.src = url;
+    });
+    const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+    const w = Math.max(1, Math.round(img.naturalWidth * scale));
+    const h = Math.max(1, Math.round(img.naturalHeight * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("فشرده‌سازی عکس ممکن نشد");
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+    return await new Promise<Blob>((resolve, reject) =>
+      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("فشرده‌سازی عکس ممکن نشد"))), "image/jpeg", quality),
+    );
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+export async function uploadPhoto(file: File): Promise<string> {
+  const blob = await compressImage(file);
+  const res = await fetch(`${API_BASE}/api/custom-files`, {
+    method: "POST",
+    headers: { "Content-Type": "image/jpeg", Authorization: `Bearer ${authToken() ?? ""}` },
+    body: blob,
+  });
+  const data = (await res.json().catch(() => ({}))) as { name?: string; message?: string };
+  if (!res.ok || !data.name) throw new Error(data.message || "آپلود عکس انجام نشد");
+  return data.name;
+}
+
+// Photos need the login token, so an <img src> can't load them directly: fetch once, show as blob URL.
+const blobCache = new Map<string, Promise<string>>();
+
+export function photoUrl(name: string): Promise<string> {
+  let p = blobCache.get(name);
+  if (!p) {
+    p = fetch(`${API_BASE}/api/custom-files/${name}`, { headers: { Authorization: `Bearer ${authToken() ?? ""}` } }).then(async (r) => {
+      if (!r.ok) throw new Error("not found");
+      return URL.createObjectURL(await r.blob());
+    });
+    p.catch(() => blobCache.delete(name));
+    blobCache.set(name, p);
+  }
+  return p;
+}
+
+export function AuthImage({ name, className, alt = "", onClick }: { name: string; className?: string; alt?: string; onClick?: () => void }) {
+  const [src, setSrc] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    photoUrl(name)
+      .then((u) => alive && setSrc(u))
+      .catch(() => alive && setFailed(true));
+    return () => {
+      alive = false;
+    };
+  }, [name]);
+  if (failed) {
+    return (
+      <div className={`grid place-items-center bg-muted text-muted-foreground ${className ?? ""}`}>
+        <ImageOff className="h-5 w-5" />
+      </div>
+    );
+  }
+  if (!src) return <div className={`animate-pulse bg-muted ${className ?? ""}`} />;
+  return <img src={src} alt={alt} className={className} onClick={onClick} />;
+}
+
+export async function downloadWithAuth(path: string, filename: string): Promise<void> {
+  const res = await fetch(`${API_BASE}${path}`, { headers: { Authorization: `Bearer ${authToken() ?? ""}` } });
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { message?: string };
+    throw new Error(data.message || "دانلود انجام نشد");
+  }
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}

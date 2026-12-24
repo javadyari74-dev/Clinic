@@ -28,6 +28,8 @@ import waitingListRouter from "./waiting-list";
 import surveysRouter from "./surveys";
 import loyaltyRouter from "./loyalty";
 import purchasesRouter from "./purchases";
+import sectionRouter from "../platform/section-routes";
+import { isMultiTenant } from "@workspace/db";
 
 const router: IRouter = Router();
 
@@ -191,5 +193,7 @@ router.use(waitingListRouter);
 router.use(surveysRouter);
 router.use(loyaltyRouter);
 router.use(purchasesRouter);
+// نسخهٔ آنلاین: بخش‌های دلخواهی که مدیر سامانه ساخته (دسترسی هر بخش داخل خود مسیرها بررسی می‌شود)
+if (isMultiTenant()) router.use(sectionRouter);
 
 export default router;

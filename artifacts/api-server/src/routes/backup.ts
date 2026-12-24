@@ -32,6 +32,7 @@ import {
   servicePriceHistoryTable,
   purchasesTable,
   purchaseProductsTable,
+  customRecordsTable,
   isMultiTenant,
 } from "@workspace/db";
 import { timingSafeEqual } from "node:crypto";
@@ -83,7 +84,11 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 // حذف تمام داده‌های مطب (فرزند → والد). کاربران و بخش لیزر دست‌نخورده می‌مانند.
 // keep: در بازیابی، بخش‌های مستقلی (خریدها) که فایل پشتیبان ندارد پاک نمی‌شوند.
-async function wipeClinicData(tx: Tx, keep: { purchases?: boolean; purchaseProducts?: boolean } = {}): Promise<void> {
+async function wipeClinicData(
+  tx: Tx,
+  keep: { purchases?: boolean; purchaseProducts?: boolean; customRecords?: boolean } = {},
+): Promise<void> {
+  if (!keep.customRecords) await tx.delete(customRecordsTable);
   await tx.delete(loyaltyTransactionsTable);
   await tx.delete(loyaltyMembersTable);
   await tx.delete(surveysTable);
@@ -210,6 +215,7 @@ router.post("/backup/restore", async (req, res): Promise<void> => {
       await wipeClinicData(tx, {
         purchases: !Array.isArray(data.purchases),
         purchaseProducts: !Array.isArray(data.purchaseProducts),
+        customRecords: !Array.isArray(data.customRecords),
       });
       if (hasLaserData) await wipeLaserData(tx);
       // پیامک‌های زمان‌بندی‌شده (scheduled_sms) پاک نمی‌شوند: کلیدشان به شناسهٔ نوبت/مراجع اشاره
@@ -243,6 +249,7 @@ router.post("/backup/restore", async (req, res): Promise<void> => {
       if (!Array.isArray(data.servicePriceHistory)) await rebuildBasePriceHistory(tx);
       if (Array.isArray(data.purchases)) await restoreRows(tx, purchasesTable, data.purchases);
       if (Array.isArray(data.purchaseProducts)) await restoreRows(tx, purchaseProductsTable, data.purchaseProducts);
+      if (Array.isArray(data.customRecords)) await restoreRows(tx, customRecordsTable, data.customRecords);
       await restoreRows(tx, smsLogTable, data.smsLog);
       await restoreRows(tx, loyaltyTransactionsTable, data.loyaltyTransactions);
       await restoreRows(tx, loyaltyMembersTable, data.loyaltyMembers);

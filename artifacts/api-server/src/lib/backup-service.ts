@@ -35,6 +35,7 @@ import {
   servicePriceHistoryTable,
   purchasesTable,
   purchaseProductsTable,
+  customRecordsTable,
   DATA_FIX_KEY_PREFIX,
   ONE_TIME_DATA_FIX_KEYS,
   runPendingDataFixes,
@@ -55,7 +56,8 @@ import {
 // نسخه ۶: تاریخچهٔ قیمت و هزینهٔ خدمات (servicePriceHistory).
 // نسخه ۷: خریدها (purchases).
 // نسخه ۸: محصولات ذخیره‌شدهٔ خرید (purchaseProducts).
-export const BACKUP_VERSION = 8;
+// نسخه ۹: رکوردهای بخش‌های دلخواه (customRecords، نسخهٔ آنلاین).
+export const BACKUP_VERSION = 9;
 
 const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -190,6 +192,7 @@ export async function buildBackupData(): Promise<{
     servicePriceHistory,
     purchases,
     purchaseProducts,
+    customRecords,
   ] = await Promise.all([
     db.select().from(patientsTable),
     db.select().from(servicesTable),
@@ -221,6 +224,7 @@ export async function buildBackupData(): Promise<{
     db.select().from(servicePriceHistoryTable),
     db.select().from(purchasesTable),
     db.select().from(purchaseProductsTable),
+    db.select().from(customRecordsTable),
   ]);
 
   return {
@@ -260,6 +264,7 @@ export async function buildBackupData(): Promise<{
       servicePriceHistory,
       purchases,
       purchaseProducts,
+      customRecords,
     },
   };
 }
@@ -536,6 +541,7 @@ const RECORD_KEYS = [
   "servicePriceHistory",
   "purchases",
   "purchaseProducts",
+  "customRecords",
 ] as const;
 
 // بخش‌های لیزر از نسخهٔ ۵ uuid دارند؛ در فایل‌های قدیمی‌تر ردیف‌ها uuid ندارند
@@ -1056,6 +1062,12 @@ export async function mergeRestore(
       matchBy: ["productType", "name"],
     });
     rep.purchaseProducts = purchaseProducts.count;
+
+    const customRecords = await mergeTable(tx, customRecordsTable, d.customRecords, (row) => ({
+      ...row,
+      patientId: row.patientId == null ? null : resolveRef(maps.patients, row.patientId, false, "بخش دلخواه→مراجع"),
+    }));
+    rep.customRecords = customRecords.count;
 
     const surveys = await mergeTable(tx, surveysTable, d.surveys, (row) => ({
       ...row,

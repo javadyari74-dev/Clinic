@@ -36,7 +36,7 @@ export async function ensurePlatformAdmin(): Promise<void> {
   logger.info({ username }, "Platform admin created");
 }
 
-function requirePlatformAdmin(req: Request, res: Response, next: NextFunction): void {
+export function requirePlatformAdmin(req: Request, res: Response, next: NextFunction): void {
   const header = req.headers.authorization;
   const deny = () => void res.status(401).json({ message: "ورود مدیر سامانه لازم است" });
   let payload: Partial<AdminToken>;
@@ -336,6 +336,7 @@ async function settingsResponse() {
   return {
     appName: (await getPlatformSetting("app_name")) ?? "",
     supportPhone: (await getPlatformSetting("support_phone")) ?? "",
+    paymentInfo: (await getPlatformSetting("payment_info")) ?? "",
     smsUsername: (await getPlatformSetting(PLATFORM_SMS_KEYS.username)) ?? "",
     smsHasPassword: Boolean(await getPlatformSetting(PLATFORM_SMS_KEYS.password)),
     smsFrom: (await getPlatformSetting(PLATFORM_SMS_KEYS.from)) ?? "",
@@ -359,6 +360,7 @@ router.put("/platform-admin/settings", async (req, res) => {
   }
   if (b.appName !== undefined) await setPlatformSetting("app_name", str(b.appName).slice(0, 80) || null);
   if (b.supportPhone !== undefined) await setPlatformSetting("support_phone", str(b.supportPhone).slice(0, 40) || null);
+  if (b.paymentInfo !== undefined) await setPlatformSetting("payment_info", str(b.paymentInfo).slice(0, 400) || null);
   if (b.smsUsername !== undefined) await setPlatformSetting(PLATFORM_SMS_KEYS.username, str(b.smsUsername) || null);
   if (b.smsPassword) await setPlatformSetting(PLATFORM_SMS_KEYS.password, String(b.smsPassword));
   if (b.smsFrom !== undefined) await setPlatformSetting(PLATFORM_SMS_KEYS.from, str(b.smsFrom) || null);

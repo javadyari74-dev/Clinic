@@ -20,6 +20,13 @@ export function setClinicIterator(iterator: ClinicIterator): void {
   forEachClinic = iterator;
 }
 
+// کارهای اضافهٔ هر مطب در دور پیامک (نسخهٔ آنلاین: یادآوری بخش‌های دلخواه)
+type ClinicJob = { name: string; run: () => Promise<number> };
+const extraSmsJobs: ClinicJob[] = [];
+export function addClinicSmsJob(job: ClinicJob): void {
+  extraSmsJobs.push(job);
+}
+
 let smsRunning = false;
 
 async function smsTick(): Promise<void> {
@@ -49,6 +56,14 @@ async function smsTickForClinic(): Promise<void> {
       }
     } catch (err) {
       logger.warn({ err }, "Scheduled SMS run failed");
+    }
+    for (const job of extraSmsJobs) {
+      try {
+        const n = await job.run();
+        if (n > 0) logger.info({ job: job.name, sent: n }, "Scheduled SMS sent");
+      } catch (err) {
+        logger.warn({ err, job: job.name }, "Scheduled SMS job failed");
+      }
     }
   }
 }

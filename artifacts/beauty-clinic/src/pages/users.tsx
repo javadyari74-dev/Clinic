@@ -12,6 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
+import { useCustomSections } from "@/hooks/use-platform";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Plus, Pencil, Trash2, ShieldCheck, User, Zap } from "lucide-react";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
@@ -103,7 +104,10 @@ function UserFormDialog({
     setPermissions(prev => prev.includes(p) ? prev.filter(x => x !== p) : [...prev, p]);
   }
 
-  function selectAll() { setPermissions(ALL_PERMISSIONS.map(p => p.key)); }
+  // بخش‌های ویژهٔ نسخهٔ آنلاین (دسترسی cs:<کلید بخش>)
+  const customSections = useCustomSections();
+  const sectionPerms = (customSections.data ?? []).map((s) => ({ key: `cs:${s.key}` as Permission, label: s.name }));
+  function selectAll() { setPermissions([...ALL_PERMISSIONS, ...sectionPerms].map(p => p.key)); }
   function clearAll() { setPermissions([]); }
 
   function handleSubmit() {
@@ -165,7 +169,7 @@ function UserFormDialog({
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-2 border rounded-md p-3 bg-muted/30">
-                {ALL_PERMISSIONS.map(({ key, label }) => (
+                {[...ALL_PERMISSIONS, ...sectionPerms].map(({ key, label }) => (
                   <div key={key} className="flex items-center gap-2">
                     <Checkbox
                       id={`perm-${key}`}

@@ -3,6 +3,7 @@
 import { Router, type IRouter, type RequestHandler } from "express";
 import jwt from "jsonwebtoken";
 import { eq } from "drizzle-orm";
+import { announcementsForTenant, getMenuLayout } from "./extras";
 import { currentTenantId, db, isMultiTenant, runWithClinicDb, usersTable } from "@workspace/db";
 import { signToken, verifyToken, requireAuth, requireAdmin } from "../lib/auth";
 import { normalizePhone } from "../lib/sms";
@@ -212,6 +213,12 @@ router.get("/clinic/me", requireAuth, async (_req, res) => {
       maxUsers: eff.plan.maxUsers,
     },
     features: FEATURES,
+    supportPhone: (await getPlatformSetting("support_phone")) ?? "",
+    paymentInfo: (await getPlatformSetting("payment_info")) ?? "",
+    menu: await getMenuLayout(),
+    announcements: (await announcementsForTenant(tenant)).map((a) => ({
+      id: a.id, title: a.title, body: a.body, level: a.level, createdAt: a.createdAt,
+    })),
     plans: plans.map((p) => ({
       key: p.key, name: p.name, description: p.description, features: p.features, priceToman: p.priceToman,
       durationDays: p.durationDays, isFree: p.isFree, smsMonthlyQuota: p.smsMonthlyQuota, maxUsers: p.maxUsers,

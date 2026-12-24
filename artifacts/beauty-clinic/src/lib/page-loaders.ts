@@ -26,6 +26,7 @@ export const pageLoaders = {
   activityLog: () => import("@/pages/activity-log"),
   subscription: () => import("@/pages/subscription"),
   platformAdmin: () => import("@/pages/platform-admin"),
+  customSection: () => import("@/pages/custom-section"),
 };
 
 const routeLoaders: Record<string, () => Promise<unknown>> = {

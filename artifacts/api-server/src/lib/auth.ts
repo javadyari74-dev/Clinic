@@ -104,6 +104,17 @@ function withAuth(
   else requireAuth(req, res, check);
 }
 
+/** نقش و دسترسی‌های کاربر فعال (از پایگاه داده)؛ null اگر غیرفعال یا حذف شده باشد. */
+export async function userAccess(id: number | undefined): Promise<{ role: string; permissions: string[] } | null> {
+  if (id === undefined) return null;
+  return loadActiveUser(id);
+}
+
+/** همان قاعدهٔ requirePermission برای یک دسترسی، برای مسیرهایی که دسترسی‌شان پویاست. */
+export function userHasPermission(user: { role: string; permissions: string[] }, perm: string): boolean {
+  return hasPermission(user, perm);
+}
+
 /** کاربر فعال با نقش مدیر است؟ (از پایگاه داده، مثل requireAdmin) */
 export async function isAdminUser(id: number | undefined): Promise<boolean> {
   if (id === undefined) return false;

@@ -4,7 +4,7 @@ import app from "./app";
 import { logger } from "./lib/logger";
 import { isMultiTenant } from "@workspace/db";
 import { seedAdminUser } from "./lib/seed";
-import { setClinicIterator, startSchedulers } from "./lib/scheduler";
+import { addClinicSmsJob, setClinicIterator, startSchedulers } from "./lib/scheduler";
 import { prepareClinicDb } from "./lib/startup";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -43,12 +43,20 @@ async function preparePlatform(): Promise<void> {
   const { setMigrationsFolder, forEachActiveClinic } = await import("./platform/tenants");
   const { installCentralSmsHooks } = await import("./platform/central-sms");
   const { ensurePlatformAdmin } = await import("./platform/admin-routes");
+  const { ensureSectionsSchema } = await import("./platform/sections");
+  const { ensureExtrasSchema } = await import("./platform/extras");
+  const { runSectionReminders } = await import("./platform/section-reminders");
+  const { startNightlyBackups } = await import("./platform/backups");
   await ensurePlatformSchema();
+  await ensureSectionsSchema();
+  await ensureExtrasSchema();
   await seedDefaultPlans();
   await ensurePlatformAdmin();
   setMigrationsFolder(migrationsFolder);
   installCentralSmsHooks();
   setClinicIterator(forEachActiveClinic);
+  addClinicSmsJob({ name: "section-reminders", run: () => runSectionReminders() });
+  startNightlyBackups();
   logger.info({ dataDir: PLATFORM_DATA_DIR }, "Online multi-clinic mode");
 }
 

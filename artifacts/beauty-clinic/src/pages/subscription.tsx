@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { customFetch } from "@workspace/api-client-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -7,8 +7,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Spinner } from "@/components/ui/spinner";
+import { Textarea } from "@/components/ui/textarea";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
-import { toastApiError } from "@/lib/api-error";
+import { apiErrorMessage, toastApiError } from "@/lib/api-error";
 import { formatShamsiDate, toPersianDigits } from "@/lib/format";
 import { FEATURE_LABELS, useClinic, usePlatformInfo, type PlanSummary } from "@/hooks/use-platform";
 import { Crown, Check, Copy, MessageSquare, Users, Phone } from "lucide-react";
@@ -16,7 +18,7 @@ import { cn } from "@/lib/utils";
 
 const toman = (n: number) => toPersianDigits(Math.round(n).toLocaleString("en-US"));
 
-function PlanCard({ plan, current }: { plan: PlanSummary; current: boolean }) {
+function PlanCard({ plan, current, onBuy }: { plan: PlanSummary; current: boolean; onBuy?: () => void }) {
   const info = usePlatformInfo();
   const support = info.data?.supportPhone;
   const features = plan.features.filter((f) => FEATURE_LABELS[f]);
@@ -46,7 +48,12 @@ function PlanCard({ plan, current }: { plan: PlanSummary; current: boolean }) {
           <span className="inline-flex items-center gap-1"><MessageSquare className="h-3 w-3" />{toPersianDigits(plan.smsMonthlyQuota)} پیامک در ماه</span>
           <span className="inline-flex items-center gap-1"><Users className="h-3 w-3" />{toPersianDigits(plan.maxUsers)} کاربر</span>
         </div>
-        {!plan.isFree && !current && (
+        {!plan.isFree && onBuy && (
+          <Button className="mt-auto" size="sm" variant={current ? "outline" : "default"} onClick={onBuy}>
+            {current ? "تمدید" : "خرید اشتراک"}
+          </Button>
+        )}
+        {!plan.isFree && !current && !onBuy && (
           <div className="mt-auto pt-2 text-xs text-muted-foreground">
             {support ? (
               <a href={`tel:${support}`} className="inline-flex items-center gap-1 text-primary">
@@ -62,12 +69,134 @@ function PlanCard({ plan, current }: { plan: PlanSummary; current: boolean }) {
   );
 }
 
+interface PurchaseRequest {
+  id: number;
+  plan_name: string | null;
+  plan_key: string;
+  discount_code: string | null;
+  price: number;
+  final_price: number;
+  status: "pending" | "approved" | "rejected";
+  admin_note: string | null;
+  created_at: number;
+}
+
+const STATUS_LABEL = { pending: "در انتظار تأیید", approved: "تأیید شد", rejected: "رد شد" } as const;
+
+// خرید با کارت‌به‌کارت: مطب درخواست می‌دهد، مدیر سامانه پس از دیدن واریز تأیید می‌کند و اشتراک فعال می‌شود
+function BuyDialog({ plan, paymentInfo, supportPhone, onClose }: { plan: PlanSummary | null; paymentInfo?: string; supportPhone?: string; onClose: () => void }) {
+  const { toast } = useToast();
+  const qc = useQueryClient();
+  const [code, setCode] = useState("");
+  const [checked, setChecked] = useState<{ code: string | null; finalPrice: number } | null>(null);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  if (!plan) return null;
+  const finalPrice = checked?.finalPrice ?? plan.priceToman;
+  async function check() {
+    setBusy(true);
+    try {
+      const r = await customFetch<{ code: string | null; finalPrice: number }>("/api/clinic/discount-check", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ planKey: plan!.key, code }),
+      });
+      setChecked(r);
+      toast({ title: "کد تخفیف اعمال شد" });
+    } catch (err) {
+      setChecked(null);
+      toast({ title: "کد تخفیف قبول نشد", description: apiErrorMessage(err), variant: "destructive" });
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function submit() {
+    setBusy(true);
+    try {
+      await customFetch("/api/clinic/purchase-requests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ planKey: plan!.key, discountCode: checked?.code ?? null, note }),
+      });
+      await qc.invalidateQueries({ queryKey: ["/api/clinic/purchase-requests"] });
+      toast({ title: "درخواست ثبت شد", description: "پس از تأیید واریز، اشتراک خودکار فعال می‌شود." });
+      onClose();
+    } catch (err) {
+      toastApiError(err, "ثبت درخواست ناموفق بود");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent dir="rtl" className="flex max-h-[92vh] max-w-md flex-col overflow-hidden">
+        <DialogHeader><DialogTitle>خرید اشتراک «{plan.name}»</DialogTitle></DialogHeader>
+        <div className="-mx-1 min-h-0 flex-1 space-y-3 overflow-y-auto px-1 text-sm">
+          <div className="rounded-2xl bg-muted/50 p-3 text-center">
+            <div className="text-xs text-muted-foreground">مبلغ قابل پرداخت</div>
+            <div className="text-2xl font-extrabold">{toman(finalPrice)} <span className="text-sm font-normal">تومان</span></div>
+            {checked?.code && finalPrice !== plan.priceToman && (
+              <div className="text-xs text-muted-foreground line-through">{toman(plan.priceToman)} تومان</div>
+            )}
+          </div>
+          <div className="flex gap-2">
+            <Input dir="ltr" value={code} onChange={(e) => { setCode(e.target.value.toUpperCase()); setChecked(null); }} placeholder="کد تخفیف (اختیاری)" />
+            <Button variant="outline" disabled={busy || !code.trim()} onClick={check}>اعمال</Button>
+          </div>
+          <div className="space-y-1 rounded-2xl border p-3">
+            <div className="font-bold">۱. واریز</div>
+            {paymentInfo ? (
+              <p className="whitespace-pre-line text-sm" dir="auto">{paymentInfo}</p>
+            ) : (
+              <p className="text-xs text-muted-foreground">برای دریافت شمارهٔ کارت با پشتیبانی تماس بگیرید{supportPhone ? `: ${toPersianDigits(supportPhone)}` : "."}</p>
+            )}
+          </div>
+          <div className="space-y-1 rounded-2xl border p-3">
+            <div className="font-bold">۲. ثبت درخواست</div>
+            <Label className="text-xs">شمارهٔ پیگیری یا ۴ رقم آخر کارت واریزکننده</Label>
+            <Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} />
+          </div>
+        </div>
+        <DialogFooter className="gap-2">
+          <Button variant="ghost" onClick={onClose}>انصراف</Button>
+          <Button disabled={busy} onClick={submit}>ثبت درخواست</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function RequestsHistory() {
+  const list = useQuery({
+    queryKey: ["/api/clinic/purchase-requests"],
+    queryFn: () => customFetch<PurchaseRequest[]>("/api/clinic/purchase-requests"),
+  });
+  if (!list.data?.length) return null;
+  return (
+    <Card>
+      <CardHeader className="pb-2"><CardTitle className="text-base">درخواست‌های خرید</CardTitle></CardHeader>
+      <CardContent className="space-y-2 text-sm">
+        {list.data.map((r) => (
+          <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border p-2">
+            <div>
+              <div className="font-medium">{r.plan_name ?? r.plan_key} · {toman(r.final_price)} تومان</div>
+              <div className="text-xs text-muted-foreground">{formatShamsiDate(r.created_at, true)}{r.admin_note ? ` · ${r.admin_note}` : ""}</div>
+            </div>
+            <Badge variant={r.status === "approved" ? "default" : r.status === "rejected" ? "destructive" : "secondary"}>{STATUS_LABEL[r.status]}</Badge>
+          </div>
+        ))}
+      </CardContent>
+    </Card>
+  );
+}
+
 export default function Subscription() {
   const { data, isLoading } = useClinic();
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [name, setName] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [buying, setBuying] = useState<PlanSummary | null>(null);
 
   if (isLoading || !data?.clinic || !data.plan) {
     return (
@@ -156,9 +285,11 @@ export default function Subscription() {
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {(data.plans ?? []).map((p) => (
-          <PlanCard key={p.key} plan={p} current={p.key === plan.key} />
+          <PlanCard key={p.key} plan={p} current={p.key === plan.key} onBuy={() => setBuying(p)} />
         ))}
       </div>
+      <RequestsHistory />
+      {buying && <BuyDialog plan={buying} paymentInfo={data.paymentInfo} supportPhone={data.supportPhone} onClose={() => setBuying(null)} />}
     </div>
   );
 }

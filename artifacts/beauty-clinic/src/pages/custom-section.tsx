@@ -1,0 +1,551 @@
+// صفحهٔ هر «بخش دلخواه» که مدیر سامانه ساخته: فهرست رکوردها، جستجو، افزودن/ویرایش با
+// فرمی که از روی فیلدهای بخش ساخته می‌شود، عکس، چاپ و خروجی اکسل.
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useParams, Link } from "wouter";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { customFetch } from "@workspace/api-client-react";
+import { Camera, ChevronLeft, ChevronRight, Download, Lock, Pencil, Plus, Printer, Search, Trash2, X } from "lucide-react";
+import { PageHeader } from "@/components/page-header";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Switch } from "@/components/ui/switch";
+import { Badge } from "@/components/ui/badge";
+import { Spinner } from "@/components/ui/spinner";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { PatientSearchSelect } from "@/components/patient-search-select";
+import { PersianDatePicker } from "@/components/persian-date-picker";
+import { PriceInput } from "@/components/price-input";
+import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
+import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/hooks/use-auth";
+import { useClinicName, useCustomSections } from "@/hooks/use-platform";
+import { apiErrorMessage } from "@/lib/api-error";
+import { formatShamsiDate, toPersianDigits } from "@/lib/format";
+import {
+  AuthImage,
+  downloadWithAuth,
+  photoUrl,
+  sectionIcon,
+  uploadPhoto,
+  valueText,
+  type ClinicSection,
+  type CustomRecord,
+  type SectionField,
+} from "@/lib/custom-sections";
+
+const PAGE_SIZE = 12;
+const MAX_PHOTOS = 6;
+
+type Draft = { patientId: number | null; data: Record<string, unknown> };
+
+function FieldInput({ field, value, onChange }: { field: SectionField; value: unknown; onChange: (v: unknown) => void }) {
+  const { toast } = useToast();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [uploading, setUploading] = useState(0);
+  switch (field.type) {
+    case "textarea":
+      return <Textarea rows={3} value={String(value ?? "")} onChange={(e) => onChange(e.target.value)} />;
+    case "number":
+      return (
+        <div className="flex items-center gap-2">
+          <Input inputMode="decimal" dir="ltr" value={value === undefined || value === null ? "" : String(value)} onChange={(e) => onChange(e.target.value)} />
+          {field.unit && <span className="shrink-0 text-xs text-muted-foreground">{field.unit}</span>}
+        </div>
+      );
+    case "money":
+      return <PriceInput value={Number(value) || 0} onChange={(n) => onChange(n || "")} />;
+    case "phone":
+      return <Input inputMode="tel" dir="ltr" value={String(value ?? "")} onChange={(e) => onChange(e.target.value)} />;
+    case "date":
+      return <PersianDatePicker value={String(value ?? "")} onChange={(v) => onChange(v)} />;
+    case "select":
+      return (
+        <Select value={value ? String(value) : undefined} onValueChange={(v) => onChange(v)}>
+          <SelectTrigger><SelectValue placeholder="انتخاب کنید" /></SelectTrigger>
+          <SelectContent>
+            {field.options.map((o) => <SelectItem key={o} value={o}>{o}</SelectItem>)}
+          </SelectContent>
+        </Select>
+      );
+    case "multiselect": {
+      const arr = Array.isArray(value) ? (value as string[]) : [];
+      return (
+        <div className="flex flex-wrap gap-1.5">
+          {field.options.map((o) => {
+            const on = arr.includes(o);
+            return (
+              <button
+                key={o}
+                type="button"
+                onClick={() => onChange(on ? arr.filter((x) => x !== o) : [...arr, o])}
+                className={`rounded-full border px-3 py-1 text-xs transition-colors ${on ? "border-primary bg-primary text-primary-foreground" : "bg-background hover:bg-muted"}`}
+              >
+                {o}
+              </button>
+            );
+          })}
+        </div>
+      );
+    }
+    case "checkbox":
+      return (
+        <label className="flex items-center gap-2 text-sm">
+          <Switch checked={Boolean(value)} onCheckedChange={(on) => onChange(on)} />
+          {value ? "بله" : "خیر"}
+        </label>
+      );
+    case "photo": {
+      const arr = Array.isArray(value) ? (value as string[]) : [];
+      const add = async (files: FileList | null) => {
+        if (!files?.length) return;
+        const list = Array.from(files).slice(0, MAX_PHOTOS - arr.length);
+        setUploading(list.length);
+        const names: string[] = [];
+        for (const f of list) {
+          try {
+            names.push(await uploadPhoto(f));
+          } catch (err) {
+            toast({ title: "عکس آپلود نشد", description: err instanceof Error ? err.message : undefined, variant: "destructive" });
+          }
+          setUploading((n) => n - 1);
+        }
+        onChange([...arr, ...names]);
+        if (fileRef.current) fileRef.current.value = "";
+      };
+      return (
+        <div className="flex flex-wrap gap-2">
+          {arr.map((n) => (
+            <div key={n} className="relative">
+              <AuthImage name={n} className="h-20 w-20 rounded-xl border object-cover" />
+              <button
+                type="button"
+                onClick={() => onChange(arr.filter((x) => x !== n))}
+                className="absolute -left-1.5 -top-1.5 rounded-full bg-destructive p-1 text-white shadow"
+                aria-label="حذف عکس"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          ))}
+          {Array.from({ length: uploading }).map((_, i) => (
+            <div key={`u${i}`} className="grid h-20 w-20 place-items-center rounded-xl border bg-muted"><Spinner className="size-5" /></div>
+          ))}
+          {arr.length + uploading < MAX_PHOTOS && (
+            <button
+              type="button"
+              onClick={() => fileRef.current?.click()}
+              className="grid h-20 w-20 place-items-center rounded-xl border-2 border-dashed text-muted-foreground hover:bg-muted"
+            >
+              <span className="flex flex-col items-center gap-1 text-[11px]"><Camera className="h-5 w-5" />افزودن</span>
+            </button>
+          )}
+          <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => void add(e.target.files)} />
+        </div>
+      );
+    }
+    default:
+      return <Input value={String(value ?? "")} onChange={(e) => onChange(e.target.value)} />;
+  }
+}
+
+export function RecordFormDialog({
+  section,
+  record,
+  open,
+  presetPatientId,
+  onClose,
+  onSaved,
+}: {
+  section: ClinicSection;
+  record: CustomRecord | null;
+  open: boolean;
+  presetPatientId?: number | null;
+  onClose: () => void;
+  onSaved?: (r: CustomRecord) => void;
+}) {
+  const { toast } = useToast();
+  const qc = useQueryClient();
+  const [draft, setDraft] = useState<Draft>({ patientId: null, data: {} });
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    if (record) {
+      setDraft({ patientId: record.patientId, data: { ...record.data } });
+      return;
+    }
+    // ثبت جدید: تاریخ‌های اجباری (مثل «تاریخ معاینه») از قبل امروز هستند
+    const today = new Date(Date.now() + 3.5 * 3600_000).toISOString().slice(0, 10);
+    const data: Record<string, unknown> = {};
+    for (const f of section.fields) if (f.type === "date" && f.required) data[f.key] = today;
+    setDraft({ patientId: presetPatientId ?? null, data });
+  }, [open, record, presetPatientId, section]);
+
+  async function save() {
+    setBusy(true);
+    try {
+      const url = `/api/custom-sections/${section.key}/records${record ? `/${record.id}` : ""}`;
+      const saved = await customFetch<CustomRecord>(url, { method: record ? "PUT" : "POST", body: JSON.stringify(draft), headers: { "Content-Type": "application/json" } });
+      await qc.invalidateQueries({ queryKey: ["custom-records"] });
+      toast({ title: record ? "ویرایش شد" : "ثبت شد" });
+      onSaved?.(saved);
+      onClose();
+    } catch (err) {
+      toast({ title: "ذخیره نشد", description: apiErrorMessage(err), variant: "destructive" });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="flex max-h-[92vh] max-w-lg flex-col gap-3 overflow-hidden p-4 sm:p-6" dir="rtl">
+        <DialogHeader>
+          <DialogTitle>{record ? "ویرایش" : "ثبت جدید"} — {section.name}</DialogTitle>
+        </DialogHeader>
+        <div className="-mx-1 min-h-0 flex-1 space-y-3 overflow-y-auto px-1">
+          {section.patientLink !== "none" && (
+            <div className="space-y-1">
+              <Label>بیمار{section.patientLink === "required" && <span className="text-destructive"> *</span>}</Label>
+              <PatientSearchSelect
+                value={draft.patientId}
+                onChange={(id) => setDraft((d) => ({ ...d, patientId: id ?? null }))}
+                allowClear={section.patientLink === "optional"}
+                disabled={Boolean(presetPatientId) && !record}
+              />
+            </div>
+          )}
+          {section.fields.map((f) => (
+            <div key={f.key} className="space-y-1">
+              <Label>
+                {f.label}
+                {f.required && <span className="text-destructive"> *</span>}
+              </Label>
+              <FieldInput field={f} value={draft.data[f.key]} onChange={(v) => setDraft((d) => ({ ...d, data: { ...d.data, [f.key]: v } }))} />
+              {f.help && <p className="text-[11px] text-muted-foreground">{f.help}</p>}
+            </div>
+          ))}
+        </div>
+        <DialogFooter className="gap-2">
+          <Button variant="ghost" onClick={onClose}>انصراف</Button>
+          <Button onClick={save} disabled={busy}>{busy ? <Spinner className="size-4" /> : "ذخیره"}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function PhotoViewer({ name, onClose }: { name: string | null; onClose: () => void }) {
+  return (
+    <Dialog open={Boolean(name)} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-w-3xl p-2" dir="rtl">
+        <DialogHeader className="sr-only"><DialogTitle>عکس</DialogTitle></DialogHeader>
+        {name && <AuthImage name={name} className="max-h-[80vh] w-full rounded-lg object-contain" />}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+async function printRecord(section: ClinicSection, record: CustomRecord, clinicName: string) {
+  const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+  const rows: string[] = [];
+  if (record.patient) rows.push(`<tr><th>بیمار</th><td>${esc(record.patient.name)} — پرونده ${esc(toPersianDigits(record.patient.fileNumber))}</td></tr>`);
+  const photos: string[] = [];
+  for (const f of section.fields) {
+    const v = record.data[f.key];
+    if (f.type === "photo") {
+      for (const n of Array.isArray(v) ? (v as string[]) : []) {
+        try {
+          photos.push(`<figure><img src="${await photoUrl(n)}"/><figcaption>${esc(f.label)}</figcaption></figure>`);
+        } catch { /* عکس پیدا نشد */ }
+      }
+      continue;
+    }
+    const t = valueText(f, v);
+    if (t) rows.push(`<tr><th>${esc(f.label)}</th><td>${esc(t).replace(/\n/g, "<br/>")}</td></tr>`);
+  }
+  const w = window.open("", "_blank");
+  if (!w) return;
+  w.document.write(`<!doctype html><html dir="rtl" lang="fa"><head><meta charset="utf-8"/><title>${esc(section.name)}</title>
+  <style>body{font-family:Vazirmatn,Tahoma,sans-serif;padding:24px;color:#111}h1{font-size:18px;margin:0}h2{font-size:14px;color:#666;margin:4px 0 16px}
+  table{width:100%;border-collapse:collapse;font-size:13px}th,td{border:1px solid #ddd;padding:6px 8px;text-align:right;vertical-align:top}th{background:#f6f6f6;width:30%}
+  .ph{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}figure{margin:0;width:31%}img{width:100%;border-radius:6px}figcaption{font-size:11px;color:#666}
+  footer{margin-top:16px;font-size:11px;color:#888}</style></head><body>
+  <h1>${esc(clinicName)}</h1><h2>${esc(section.name)}</h2><table>${rows.join("")}</table><div class="ph">${photos.join("")}</div>
+  <footer>ثبت: ${esc(formatShamsiDate(record.createdAt, true))}${record.createdBy ? ` — ${esc(record.createdBy)}` : ""}</footer>
+  <script>window.onload=()=>setTimeout(()=>window.print(),300)</script></body></html>`);
+  w.document.close();
+}
+
+export function RecordViewDialog({
+  section,
+  record,
+  onClose,
+  onEdit,
+  onDelete,
+}: {
+  section: ClinicSection;
+  record: CustomRecord | null;
+  onClose: () => void;
+  onEdit: () => void;
+  onDelete: () => void;
+}) {
+  const clinicName = useClinicName();
+  const [photo, setPhoto] = useState<string | null>(null);
+  if (!record) return null;
+  return (
+    <>
+      <Dialog open onOpenChange={(o) => !o && onClose()}>
+        <DialogContent className="flex max-h-[92vh] max-w-lg flex-col gap-3 overflow-hidden p-4 sm:p-6" dir="rtl">
+          <DialogHeader>
+            <DialogTitle>{section.name}</DialogTitle>
+          </DialogHeader>
+          <div className="-mx-1 min-h-0 flex-1 space-y-2 overflow-y-auto px-1 text-sm">
+            {record.patient && (
+              <div className="flex items-center justify-between rounded-xl bg-muted/50 px-3 py-2">
+                <span className="text-muted-foreground">بیمار</span>
+                <Link href={`/patients/${record.patient.id}`} className="font-bold text-primary hover:underline">{record.patient.name}</Link>
+              </div>
+            )}
+            {section.fields.map((f) => {
+              const v = record.data[f.key];
+              if (f.type === "photo") {
+                const arr = Array.isArray(v) ? (v as string[]) : [];
+                if (!arr.length) return null;
+                return (
+                  <div key={f.key} className="space-y-1">
+                    <div className="text-xs text-muted-foreground">{f.label}</div>
+                    <div className="flex flex-wrap gap-2">
+                      {arr.map((n) => (
+                        <AuthImage key={n} name={n} className="h-24 w-24 cursor-zoom-in rounded-xl border object-cover" onClick={() => setPhoto(n)} />
+                      ))}
+                    </div>
+                  </div>
+                );
+              }
+              const t = valueText(f, v);
+              if (!t) return null;
+              return (
+                <div key={f.key} className="flex gap-3 border-b py-1.5 last:border-0">
+                  <span className="w-1/3 shrink-0 text-muted-foreground">{f.label}</span>
+                  <span className="whitespace-pre-line font-medium">{t}</span>
+                </div>
+              );
+            })}
+            <p className="pt-1 text-[11px] text-muted-foreground">
+              ثبت: {formatShamsiDate(record.createdAt, true)}{record.createdBy ? ` — ${record.createdBy}` : ""}
+            </p>
+          </div>
+          <DialogFooter className="flex-row flex-wrap gap-2 sm:justify-between">
+            <Button variant="ghost" size="sm" className="text-destructive" onClick={onDelete}><Trash2 className="h-4 w-4" /> حذف</Button>
+            <div className="flex gap-2">
+              <Button variant="outline" size="sm" onClick={() => void printRecord(section, record, clinicName)}><Printer className="h-4 w-4" /> چاپ</Button>
+              <Button size="sm" onClick={onEdit}><Pencil className="h-4 w-4" /> ویرایش</Button>
+            </div>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <PhotoViewer name={photo} onClose={() => setPhoto(null)} />
+    </>
+  );
+}
+
+/** View / edit / delete flow shared by the section page and the patient file. */
+export function useRecordActions(section: ClinicSection | undefined) {
+  const { toast } = useToast();
+  const qc = useQueryClient();
+  const [viewing, setViewing] = useState<CustomRecord | null>(null);
+  const [editing, setEditing] = useState<CustomRecord | null | "new">(null);
+  const [deleting, setDeleting] = useState<CustomRecord | null>(null);
+  const dialogs: ReactNode = section ? (
+    <>
+      <RecordViewDialog
+        section={section}
+        record={viewing}
+        onClose={() => setViewing(null)}
+        onEdit={() => { setEditing(viewing); setViewing(null); }}
+        onDelete={() => { setDeleting(viewing); setViewing(null); }}
+      />
+      <ConfirmDeleteDialog
+        open={Boolean(deleting)}
+        title="حذف رکورد"
+        description="این رکورد و عکس‌هایش حذف می‌شوند."
+        onCancel={() => setDeleting(null)}
+        onConfirm={async () => {
+          const r = deleting;
+          setDeleting(null);
+          if (!r) return;
+          try {
+            await customFetch(`/api/custom-sections/${section.key}/records/${r.id}`, { method: "DELETE" });
+            await qc.invalidateQueries({ queryKey: ["custom-records"] });
+            toast({ title: "حذف شد" });
+          } catch (err) {
+            toast({ title: "حذف نشد", description: apiErrorMessage(err), variant: "destructive" });
+          }
+        }}
+      />
+    </>
+  ) : null;
+  return { viewing, setViewing, editing, setEditing, dialogs };
+}
+
+function CellValue({ field, value }: { field: SectionField; value: unknown }) {
+  if (field.type === "photo") {
+    const arr = Array.isArray(value) ? (value as string[]) : [];
+    if (!arr.length) return <span className="text-muted-foreground">—</span>;
+    return (
+      <div className="flex -space-x-2 space-x-reverse">
+        {arr.slice(0, 3).map((n) => <AuthImage key={n} name={n} className="h-8 w-8 rounded-lg border-2 border-background object-cover" />)}
+      </div>
+    );
+  }
+  if (field.type === "checkbox") return <Badge variant={value ? "default" : "secondary"}>{value ? "بله" : "خیر"}</Badge>;
+  const t = valueText(field, value);
+  return t ? <span className="line-clamp-2">{t}</span> : <span className="text-muted-foreground">—</span>;
+}
+
+export default function CustomSectionPage() {
+  const { key } = useParams<{ key: string }>();
+  const sections = useCustomSections();
+  const section = sections.data?.find((s) => s.key === key);
+  const { toast } = useToast();
+  const { user } = useAuth();
+  const [q, setQ] = useState("");
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const actions = useRecordActions(section);
+  useEffect(() => {
+    const t = setTimeout(() => { setSearch(q.trim()); setPage(1); }, 300);
+    return () => clearTimeout(t);
+  }, [q]);
+  useEffect(() => { setQ(""); setSearch(""); setPage(1); }, [key]);
+
+  const records = useQuery({
+    queryKey: ["custom-records", key, search, page],
+    queryFn: () =>
+      customFetch<{ data: CustomRecord[]; total: number }>(
+        `/api/custom-sections/${key}/records?page=${page}&pageSize=${PAGE_SIZE}${search ? `&q=${encodeURIComponent(search)}` : ""}`,
+      ),
+    enabled: Boolean(section && !section.locked && section.allowed),
+  });
+
+  if (sections.isLoading) return <Spinner className="mx-auto mt-16 size-8" />;
+  if (!section || !section.allowed) {
+    return <div className="mt-16 text-center text-muted-foreground">این بخش پیدا نشد یا به آن دسترسی ندارید.</div>;
+  }
+  const Icon = sectionIcon(section.icon);
+  if (section.locked) {
+    return (
+      <div className="space-y-4">
+        <PageHeader title={section.name} icon={<Icon />} description={section.description || undefined} />
+        <div className="mx-auto mt-10 max-w-md space-y-3 rounded-3xl border bg-card p-6 text-center">
+          <Lock className="mx-auto h-10 w-10 text-muted-foreground" />
+          <p className="font-bold">این بخش در اشتراک فعلی مطب فعال نیست</p>
+          {user?.role === "admin" && <Link href="/subscription"><Button>مشاهدهٔ اشتراک‌ها</Button></Link>}
+        </div>
+      </div>
+    );
+  }
+  const listFields = section.fields.filter((f) => f.showInList).slice(0, 5);
+  const total = records.data?.total ?? 0;
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const rows = records.data?.data ?? [];
+
+  return (
+    <div className="space-y-4">
+      <PageHeader
+        title={section.name}
+        icon={<Icon />}
+        description={section.description || `${toPersianDigits(total)} مورد ثبت شده`}
+        actions={
+          <>
+            <Button
+              variant="outline"
+              onClick={() =>
+                downloadWithAuth(`/api/custom-sections/${section.key}/export${search ? `?q=${encodeURIComponent(search)}` : ""}`, `${section.name}.csv`).catch(
+                  (err) => toast({ title: "دانلود نشد", description: err instanceof Error ? err.message : undefined, variant: "destructive" }),
+                )
+              }
+            >
+              <Download className="h-4 w-4" /> <span className="hidden sm:inline">خروجی اکسل</span>
+            </Button>
+            <Button onClick={() => actions.setEditing("new")}><Plus className="h-4 w-4" /> ثبت جدید</Button>
+          </>
+        }
+      />
+      <div className="relative">
+        <Search className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="جستجو در این بخش (نام بیمار، موبایل یا هر مقدار)" className="pr-9" />
+      </div>
+
+      {records.isLoading ? (
+        <Spinner className="mx-auto mt-10 size-6" />
+      ) : rows.length === 0 ? (
+        <div className="rounded-3xl border border-dashed p-10 text-center text-muted-foreground">
+          {search ? "چیزی پیدا نشد" : "هنوز چیزی ثبت نشده است"}
+        </div>
+      ) : (
+        <>
+          {/* دسکتاپ: جدول */}
+          <div className="hidden overflow-hidden rounded-2xl border bg-card md:block">
+            <table className="w-full text-sm">
+              <thead className="bg-muted/60 text-xs text-muted-foreground">
+                <tr>
+                  {section.patientLink !== "none" && <th className="p-3 text-right">بیمار</th>}
+                  {listFields.map((f) => <th key={f.key} className="p-3 text-right">{f.label}</th>)}
+                  <th className="p-3 text-right">ثبت</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.id} className="cursor-pointer border-t hover:bg-muted/40" onClick={() => actions.setViewing(r)}>
+                    {section.patientLink !== "none" && <td className="p-3 font-medium">{r.patient?.name ?? "—"}</td>}
+                    {listFields.map((f) => <td key={f.key} className="max-w-[14rem] p-3"><CellValue field={f} value={r.data[f.key]} /></td>)}
+                    <td className="whitespace-nowrap p-3 text-xs text-muted-foreground">{formatShamsiDate(r.createdAt)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {/* گوشی: کارت */}
+          <div className="space-y-2 md:hidden">
+            {rows.map((r) => (
+              <button key={r.id} type="button" onClick={() => actions.setViewing(r)} className="w-full rounded-2xl border bg-card p-3 text-right">
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <span className="truncate font-bold">{r.patient?.name ?? valueText(listFields[0] ?? section.fields[0], r.data[(listFields[0] ?? section.fields[0]).key]) ?? "—"}</span>
+                  <span className="shrink-0 text-[11px] text-muted-foreground">{formatShamsiDate(r.createdAt)}</span>
+                </div>
+                <div className="space-y-0.5 text-xs">
+                  {listFields.slice(0, 3).map((f) => (
+                    <div key={f.key} className="flex gap-2">
+                      <span className="shrink-0 text-muted-foreground">{f.label}:</span>
+                      <CellValue field={f} value={r.data[f.key]} />
+                    </div>
+                  ))}
+                </div>
+              </button>
+            ))}
+          </div>
+          {pages > 1 && (
+            <div className="flex items-center justify-center gap-2 text-sm">
+              <Button size="icon" variant="outline" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}><ChevronRight className="h-4 w-4" /></Button>
+              <span>{toPersianDigits(page)} / {toPersianDigits(pages)}</span>
+              <Button size="icon" variant="outline" disabled={page >= pages} onClick={() => setPage((p) => p + 1)}><ChevronLeft className="h-4 w-4" /></Button>
+            </div>
+          )}
+        </>
+      )}
+
+      <RecordFormDialog
+        section={section}
+        record={actions.editing === "new" ? null : actions.editing}
+        open={actions.editing !== null}
+        onClose={() => actions.setEditing(null)}
+      />
+      {actions.dialogs}
+    </div>
+  );
+}
+

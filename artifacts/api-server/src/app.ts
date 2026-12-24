@@ -7,6 +7,7 @@ import { logger } from "./lib/logger";
 import { isMultiTenant } from "@workspace/db";
 import platformRouter, { resolveClinic } from "./platform/routes";
 import platformAdminRouter from "./platform/admin-routes";
+import platformExtrasRouter from "./platform/extras-routes";
 
 const app: Express = express();
 
@@ -49,7 +50,10 @@ app.use(express.urlencoded({ extended: true, limit: "100mb" }));
 // در نسخهٔ تک‌مطبی resolveClinic کاری نمی‌کند.
 app.use("/api", resolveClinic);
 app.use("/api", platformRouter);
-if (isMultiTenant()) app.use("/api", platformAdminRouter);
+if (isMultiTenant()) {
+  app.use("/api", platformExtrasRouter);
+  app.use("/api", platformAdminRouter);
+}
 app.use("/api", router);
 
 if (staticDir) {

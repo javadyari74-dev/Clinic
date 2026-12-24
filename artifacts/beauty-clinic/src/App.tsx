@@ -44,6 +44,7 @@ const ClientErrors = lazy(pageLoaders.clientErrors);
 const ActivityLog = lazy(pageLoaders.activityLog);
 const Subscription = lazy(pageLoaders.subscription);
 const PlatformAdmin = lazy(pageLoaders.platformAdmin);
+const CustomSection = lazy(pageLoaders.customSection);
 
 function PageFallback() {
   return (
@@ -297,6 +298,10 @@ function Router() {
               <Protected adminOnly>
                 <Subscription />
               </Protected>
+            </Route>
+            {/* بخش‌های دلخواه مدیر سامانه؛ دسترسی را خود صفحه و سرور بررسی می‌کنند */}
+            <Route path="/s/:key">
+              <CustomSection />
             </Route>
             <Route component={NotFound} />
           </Switch>
