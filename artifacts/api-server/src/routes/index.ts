@@ -1,6 +1,8 @@
 import { Router, type IRouter, type RequestHandler } from "express";
 import { requireAuth, requireAdmin, requirePermission } from "../lib/auth";
 import { runWithActor } from "../lib/activity";
+import { matchesPattern } from "../lib/path-pattern";
+import { featureGate } from "../platform/features";
 import healthRouter from "./health";
 import authRouter from "./auth";
 import clientErrorsRouter from "./client-errors";
@@ -30,6 +32,9 @@ import purchasesRouter from "./purchases";
 const router: IRouter = Router();
 
 router.use(healthRouter);
+// نسخهٔ آنلاین: امکاناتی که در اشتراک مطب نیست (۴۰۲). در نسخهٔ تک‌مطبی کاری نمی‌کند.
+// (پیش از authRouter تا ساخت کاربر جدید هم مشمول سقف کاربران شود.)
+router.use(featureGate);
 router.use(authRouter);
 router.use(clientErrorsRouter);
 
@@ -146,13 +151,7 @@ export const routeAccessRules: Rule[] = [
   { pattern: "/reminders", check: any("reminders") },
 ];
 
-// آیا الگو با ابتدای مسیر منطبق است؟ بخش «:» با هر مقداری منطبق می‌شود.
-export function matchesPattern(pattern: string, path: string): boolean {
-  const pp = pattern.split("/").filter(Boolean);
-  const ps = path.split("/").filter(Boolean);
-  if (ps.length < pp.length) return false;
-  return pp.every((seg, i) => seg === ":" || seg === ps[i]);
-}
+export { matchesPattern };
 
 export function findAccessRule(method: string, path: string): Rule | undefined {
   // مسیریابی Express به حروف بزرگ/کوچک حساس نیست؛ پس مقایسه هم باید نباشد
@@ -168,6 +167,7 @@ router.use((req, res, next) => {
   if (rule) rule.check(req, res, next);
   else next();
 });
+
 
 router.use(patientsRouter);
 router.use(servicesRouter);

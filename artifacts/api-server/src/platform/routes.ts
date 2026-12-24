@@ -1,0 +1,235 @@
+// Online-mode routes: clinic sign-up and owner login by SMS code, the
+// clinic's plan, and resolving which clinic a request belongs to.
+import { Router, type IRouter, type RequestHandler } from "express";
+import jwt from "jsonwebtoken";
+import { eq } from "drizzle-orm";
+import { currentTenantId, db, isMultiTenant, runWithClinicDb, usersTable } from "@workspace/db";
+import { signToken, verifyToken, requireAuth, requireAdmin } from "../lib/auth";
+import { normalizePhone } from "../lib/sms";
+import { logger } from "../lib/logger";
+import { FEATURES, effectivePlan, listPlans } from "./plans";
+import { smsUsedThisMonth } from "./central-sms";
+import { requestOtp, verifyOtp } from "./otp";
+import { createTenant, getClinicDb, getTenant, getTenantByCode, getTenantByOwnerPhone, clinicDbPath, touchTenant, type TenantRow } from "./tenants";
+import { exec, getPlatformSetting } from "./store";
+
+const SECRET = process.env.JWT_SECRET ?? process.env.SESSION_SECRET ?? "dev-only-insecure-secret";
+export const DEFAULT_APP_NAME = "نرم‌افزار مدیریت مطب زیبایی";
+
+export async function appName(): Promise<string> {
+  return (await getPlatformSetting("app_name"))?.trim() || DEFAULT_APP_NAME;
+}
+
+const toLatinDigits = (s: string) =>
+  s.replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
+
+function clientIp(req: Parameters<RequestHandler>[0]): string {
+  return req.ip || req.socket?.remoteAddress || "unknown";
+}
+
+// ── Which clinic does this request belong to? ───────────────────────────────
+// From the clinic id in the token, or (for the staff login form) from the
+// clinic code in the body. Everything after this runs against that clinic's
+// database.
+const NO_CLINIC_PATHS = [/^\/healthz/, /^\/platform\//, /^\/platform-admin(\/|$)/];
+
+export const resolveClinic: RequestHandler = (req, res, next) => {
+  if (!isMultiTenant() || NO_CLINIC_PATHS.some((re) => re.test(req.path))) return next();
+  (async () => {
+    let tenantId: number | null = null;
+    const header = req.headers.authorization;
+    if (header?.startsWith("Bearer ")) {
+      try {
+        const payload = verifyToken(header.slice(7));
+        if (typeof payload.tid === "number") tenantId = payload.tid;
+      } catch {
+        /* requireAuth answers 401 */
+      }
+    }
+    if (tenantId === null && req.path === "/auth/login" && req.method === "POST") {
+      const code = toLatinDigits(String(req.body?.clinicCode ?? "")).trim();
+      if (!code) {
+        res.status(400).json({ message: "کد مطب را وارد کنید" });
+        return;
+      }
+      const tenant = await getTenantByCode(code);
+      if (!tenant) {
+        res.status(401).json({ message: "کد مطب، نام کاربری یا رمز عبور اشتباه است" });
+        return;
+      }
+      tenantId = tenant.id;
+    }
+    if (tenantId === null) return next();
+    const tenant = await getTenant(tenantId);
+    if (!tenant) {
+      res.status(401).json({ message: "مطب پیدا نشد" });
+      return;
+    }
+    if (tenant.status !== "active") {
+      res.status(403).json({ error: "clinic_suspended", message: "حساب این مطب غیرفعال شده است؛ با پشتیبانی تماس بگیرید" });
+      return;
+    }
+    const clinicDb = await getClinicDb(tenantId);
+    void touchTenant(tenantId).catch(() => {});
+    runWithClinicDb({ db: clinicDb, dbPath: clinicDbPath(tenantId), tenantId }, next);
+  })().catch(next);
+};
+
+// ── Public / clinic routes ─────────────────────────────────────────────────────
+const router: IRouter = Router();
+
+router.get("/platform/info", async (_req, res) => {
+  if (!isMultiTenant()) {
+    res.json({ multiTenant: false });
+    return;
+  }
+  res.json({
+    multiTenant: true,
+    appName: await appName(),
+    supportPhone: (await getPlatformSetting("support_phone")) ?? "",
+  });
+});
+
+router.post("/platform/otp/request", async (req, res) => {
+  if (!isMultiTenant()) return void res.status(404).end();
+  const phone = normalizePhone(toLatinDigits(String(req.body?.phone ?? "")));
+  if (!phone) {
+    res.status(400).json({ message: "شمارهٔ موبایل معتبر نیست" });
+    return;
+  }
+  const r = await requestOtp(phone, clientIp(req), await appName());
+  if (!r.ok) {
+    res.status(r.status).json({ message: r.error, retryAfter: r.retryAfter ?? null });
+    return;
+  }
+  res.json({ ok: true, expiresIn: r.expiresIn, resendIn: r.resendIn });
+});
+
+function signupToken(phone: string): string {
+  return jwt.sign({ phone, purpose: "signup" }, SECRET, { expiresIn: "30m" });
+}
+
+async function ownerLogin(tenant: TenantRow) {
+  const clinicDb = await getClinicDb(tenant.id);
+  return runWithClinicDb({ db: clinicDb, dbPath: clinicDbPath(tenant.id), tenantId: tenant.id }, async () => {
+    const user = tenant.owner_user_id
+      ? await db.select().from(usersTable).where(eq(usersTable.id, tenant.owner_user_id)).get()
+      : undefined;
+    if (!user || !user.isActive) return null;
+    const permissions = JSON.parse(user.permissions ?? "[]");
+    const token = signToken({ sub: user.id, username: user.username, role: user.role as "admin", permissions, tid: tenant.id });
+    return { token, user: { id: user.id, username: user.username, role: user.role, permissions } };
+  });
+}
+
+router.post("/platform/otp/verify", async (req, res) => {
+  if (!isMultiTenant()) return void res.status(404).end();
+  const phone = normalizePhone(toLatinDigits(String(req.body?.phone ?? "")));
+  const code = toLatinDigits(String(req.body?.code ?? ""));
+  if (!phone || !/^\d{4,6}$/.test(code.trim())) {
+    res.status(400).json({ message: "شماره یا کد معتبر نیست" });
+    return;
+  }
+  const v = await verifyOtp(phone, code);
+  if (!v.ok) {
+    res.status(401).json({ message: v.error });
+    return;
+  }
+  const tenant = await getTenantByOwnerPhone(phone);
+  if (!tenant) {
+    // New owner: proves the number is theirs; they name their clinic next.
+    res.json({ needsSignup: true, signupToken: signupToken(phone) });
+    return;
+  }
+  if (tenant.status !== "active") {
+    res.status(403).json({ message: "حساب این مطب غیرفعال شده است؛ با پشتیبانی تماس بگیرید" });
+    return;
+  }
+  const login = await ownerLogin(tenant);
+  if (!login) {
+    res.status(403).json({ message: "حساب مدیر مطب غیرفعال است" });
+    return;
+  }
+  res.json({ needsSignup: false, ...login, clinic: { code: tenant.code, name: tenant.name } });
+});
+
+router.post("/platform/signup", async (req, res) => {
+  if (!isMultiTenant()) return void res.status(404).end();
+  let phone: string;
+  try {
+    const payload = jwt.verify(String(req.body?.signupToken ?? ""), SECRET) as { phone?: string; purpose?: string };
+    if (payload.purpose !== "signup" || !payload.phone) throw new Error("bad token");
+    phone = payload.phone;
+  } catch {
+    res.status(401).json({ message: "مهلت ثبت‌نام تمام شده است؛ دوباره کد بگیرید" });
+    return;
+  }
+  const name = String(req.body?.clinicName ?? "").trim();
+  if (name.length < 2 || name.length > 80) {
+    res.status(400).json({ message: "نام مطب را وارد کنید (۲ تا ۸۰ حرف)" });
+    return;
+  }
+  if (await getTenantByOwnerPhone(phone)) {
+    res.status(409).json({ message: "برای این شماره قبلاً مطب ثبت شده است؛ وارد شوید" });
+    return;
+  }
+  let tenant: TenantRow;
+  try {
+    tenant = await createTenant({ name, ownerPhone: phone });
+  } catch (err) {
+    logger.error({ err }, "Clinic sign-up failed");
+    res.status(500).json({ message: "ثبت مطب انجام نشد؛ دوباره تلاش کنید" });
+    return;
+  }
+  await exec("INSERT INTO subscription_events (tenant_id, plan_key, source, note) VALUES (?, NULL, 'signup', 'ثبت‌نام')", [tenant.id]);
+  const login = await ownerLogin(tenant);
+  res.status(201).json({ ...login, clinic: { code: tenant.code, name: tenant.name } });
+});
+
+// The clinic's plan, for the app's menu locks and the upgrade screen.
+router.get("/clinic/me", requireAuth, async (_req, res) => {
+  const tenantId = currentTenantId();
+  if (!isMultiTenant() || tenantId === null) {
+    res.json({ multiTenant: false });
+    return;
+  }
+  const tenant = await getTenant(tenantId);
+  if (!tenant) return void res.status(404).end();
+  const eff = await effectivePlan(tenant);
+  const plans = (await listPlans()).filter((p) => p.active);
+  res.json({
+    multiTenant: true,
+    appName: await appName(),
+    clinic: { id: tenant.id, code: tenant.code, name: tenant.name, ownerPhone: tenant.owner_phone },
+    plan: {
+      key: eff.plan.key,
+      name: eff.plan.name,
+      paid: eff.paid,
+      expiresAt: eff.expiresAt,
+      features: [...eff.features],
+      smsMonthlyQuota: eff.plan.smsMonthlyQuota,
+      smsUsedThisMonth: await smsUsedThisMonth(tenantId),
+      maxUsers: eff.plan.maxUsers,
+    },
+    features: FEATURES,
+    plans: plans.map((p) => ({
+      key: p.key, name: p.name, description: p.description, features: p.features, priceToman: p.priceToman,
+      durationDays: p.durationDays, isFree: p.isFree, smsMonthlyQuota: p.smsMonthlyQuota, maxUsers: p.maxUsers,
+      bazaarSku: p.bazaarSku, myketSku: p.myketSku,
+    })),
+  });
+});
+
+router.put("/clinic/me", requireAdmin, async (req, res) => {
+  const tenantId = currentTenantId();
+  if (!isMultiTenant() || tenantId === null) return void res.status(404).end();
+  const name = String(req.body?.name ?? "").trim();
+  if (name.length < 2 || name.length > 80) {
+    res.status(400).json({ message: "نام مطب را وارد کنید (۲ تا ۸۰ حرف)" });
+    return;
+  }
+  await exec("UPDATE tenants SET name = ? WHERE id = ?", [name, tenantId]);
+  res.json({ ok: true, name });
+});
+
+export default router;

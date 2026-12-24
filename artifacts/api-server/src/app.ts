@@ -4,8 +4,17 @@ import cors from "cors";
 import pinoHttp from "pino-http";
 import router from "./routes";
 import { logger } from "./lib/logger";
+import { isMultiTenant } from "@workspace/db";
+import platformRouter, { resolveClinic } from "./platform/routes";
+import platformAdminRouter from "./platform/admin-routes";
 
 const app: Express = express();
+
+// Behind a reverse proxy (online server): real client IPs for rate limits.
+if (process.env["TRUST_PROXY"]) {
+  const v = process.env["TRUST_PROXY"];
+  app.set("trust proxy", /^\d+$/.test(v) ? Number(v) : v);
+}
 
 // When running as a packaged desktop app, the Express server also serves the
 // built frontend (single-origin) instead of the Replit path-based proxy.
@@ -36,6 +45,11 @@ app.use(cors());
 app.use(express.json({ limit: "100mb" }));
 app.use(express.urlencoded({ extended: true, limit: "100mb" }));
 
+// نسخهٔ آنلاین (چندمطبی): هر درخواست به پایگاه دادهٔ مطب خودش وصل می‌شود؛
+// در نسخهٔ تک‌مطبی resolveClinic کاری نمی‌کند.
+app.use("/api", resolveClinic);
+app.use("/api", platformRouter);
+if (isMultiTenant()) app.use("/api", platformAdminRouter);
 app.use("/api", router);
 
 if (staticDir) {

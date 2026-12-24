@@ -3,7 +3,7 @@ import path from "path";
 import { eq, desc, getTableColumns, inArray, sql } from "drizzle-orm";
 import {
   db,
-  DB_PATH,
+  currentDbPath,
   patientsTable,
   servicesTable,
   staffTable,
@@ -120,7 +120,7 @@ export async function setSetting(key: string, value: string): Promise<void> {
 // مسیر ذخیره بکاپ
 // ---------------------------------------------------------------------------
 export function getDefaultBackupDir(): string {
-  return path.join(path.dirname(DB_PATH), "backups");
+  return path.join(path.dirname(currentDbPath()), "backups");
 }
 
 export async function getBackupDir(): Promise<string> {

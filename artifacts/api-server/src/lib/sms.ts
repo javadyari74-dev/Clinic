@@ -232,7 +232,82 @@ async function readSettingsMap(keys: string[]): Promise<Map<string, string | nul
   return map;
 }
 
+// ── Online (multi-clinic) server: central SMS panel ─────────────────────────
+// The platform module installs these hooks. They replace the clinic's own
+// panel details with the platform's, refuse sends the clinic's plan doesn't
+// include (or past its monthly quota), and count successful sends.
+export interface SmsPlatformHooks {
+  overrideSettings(settings: SmsSettings): Promise<SmsSettings>;
+  /** Returns a reason to refuse this send, or null to allow it. */
+  beforeSend(eventType: SendSmsInput["eventType"]): Promise<string | null>;
+  afterSend(sent: boolean): Promise<void>;
+  /** The platform's pattern code stored under this setting key ("" if none). */
+  patternCode(key: string): Promise<string>;
+  /** This month's quota of the current clinic. */
+  quotaStatus(): Promise<{ quota: number; used: number; reason?: string }>;
+}
+
+let platformHooks: SmsPlatformHooks | null = null;
+
+export function setSmsPlatformHooks(hooks: SmsPlatformHooks | null): void {
+  platformHooks = hooks;
+}
+
+export function usesCentralSmsPanel(): boolean {
+  return platformHooks !== null;
+}
+
+export async function centralQuotaStatus(): Promise<{ quota: number; used: number; reason?: string } | null> {
+  return platformHooks ? platformHooks.quotaStatus() : null;
+}
+
+/** With the central panel, pattern codes come from the platform, not the clinic. */
+export async function centralPatternCode(key: string): Promise<string | null> {
+  return platformHooks ? platformHooks.patternCode(key) : null;
+}
+
+/** One message through a given panel account (used for sign-up codes). Never throws. */
+export async function sendWithPanel(
+  creds: { username: string; password: string; from: string },
+  to: string,
+  message: { text: string } | { bodyId: string; args: string[] },
+): Promise<SendSmsResult> {
+  try {
+    if ("bodyId" in message) {
+      const resp = await callMelipayamak("BaseServiceNumber", {
+        username: creds.username,
+        password: creds.password,
+        text: buildPatternText(message.args),
+        to,
+        bodyId: Number(message.bodyId),
+      });
+      const value = String(resp.Value ?? "");
+      if (resp.RetStatus === 1 && /^\d+$/.test(value) && value.length > 6) return { ok: true };
+      return { ok: false, error: describePatternFailure(resp) };
+    }
+    const resp = await callMelipayamak("SendSMS", {
+      username: creds.username,
+      password: creds.password,
+      to,
+      from: creds.from,
+      text: message.text,
+      isflash: false,
+    });
+    const value = String(resp.Value ?? "");
+    if (resp.RetStatus === 1 && value.length > 10) return { ok: true };
+    return { ok: false, error: describeSendFailure(resp) };
+  } catch {
+    return { ok: false, error: "عدم دسترسی به اینترنت یا پنل پیامکی" };
+  }
+}
+
 export async function getSmsSettings(): Promise<SmsSettings> {
+  const own = await getClinicSmsSettings();
+  return platformHooks ? platformHooks.overrideSettings(own) : own;
+}
+
+/** The clinic's own SMS settings, before any central-panel override. */
+export async function getClinicSmsSettings(): Promise<SmsSettings> {
   const map = await readSettingsMap(Object.values(SMS_SETTING_KEYS));
   const flag = (key: string) => (map.get(key) ?? "true") !== "false";
   return {
@@ -428,8 +503,11 @@ export async function sendSms(input: SendSmsInput): Promise<SendSmsResult> {
   let error: string | null = null;
 
   try {
+    const refusal = phone && platformHooks ? await platformHooks.beforeSend(input.eventType) : null;
     if (!phone) {
       error = "شماره موبایل معتبر نیست";
+    } else if (refusal) {
+      error = refusal;
     } else {
       const settings = await getSmsSettings();
       if (input.pattern) {
@@ -494,6 +572,14 @@ export async function sendSms(input: SendSmsInput): Promise<SendSmsResult> {
     });
   } catch (err) {
     logger.error({ err }, "Failed to write sms_log");
+  }
+
+  if (platformHooks && status === "sent") {
+    try {
+      await platformHooks.afterSend(true);
+    } catch (err) {
+      logger.error({ err }, "Failed to count SMS usage");
+    }
   }
 
   return status === "sent" ? { ok: true } : { ok: false, error: error ?? "ارسال ناموفق" };

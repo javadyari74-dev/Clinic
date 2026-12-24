@@ -2,10 +2,10 @@ import path from "path";
 import { fileURLToPath } from "url";
 import app from "./app";
 import { logger } from "./lib/logger";
-import { runMigrations, snapshotBeforeMigrations } from "@workspace/db";
+import { isMultiTenant } from "@workspace/db";
 import { seedAdminUser } from "./lib/seed";
-import { startSchedulers } from "./lib/scheduler";
-import { backfillAppointmentCodes, backfillPaymentSnapshots, repairShamsiReminderDates, fixOverstatedCashbackOnce, movePaymentsToServiceMonthOnce } from "./lib/backfill";
+import { setClinicIterator, startSchedulers } from "./lib/scheduler";
+import { prepareClinicDb } from "./lib/startup";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -26,27 +26,34 @@ if (Number.isNaN(port) || port <= 0) {
 
 const migrationsFolder = path.resolve(__dirname, "migrations");
 
-// پیش از مایگریشن/اصلاح‌های یک‌بارهٔ نسخهٔ تازه، یک نسخهٔ کامل از clinic.db کنار خودش
-// (clinic.pre-upgrade-<زمان>.db، سه نسخهٔ آخر) نگه داشته می‌شود؛ خطا در آن مانع شروع نمی‌شود.
-snapshotBeforeMigrations(migrationsFolder, 3)
-  .then((snap) => {
-    if (snap.path) logger.info({ path: snap.path }, "Saved a copy of the database before upgrading");
-    if (snap.error) logger.warn({ error: snap.error }, "Could not save a pre-upgrade copy of the database");
-  })
-  .then(() => runMigrations(migrationsFolder))
-  .then(async () => {
-    logger.info("Database migrations applied successfully");
-    await seedAdminUser();
-    await backfillAppointmentCodes();
-    await backfillPaymentSnapshots();
-    const movedPayments = await movePaymentsToServiceMonthOnce();
-    if (movedPayments > 0) logger.info({ movedPayments }, "Moved payments recorded after the service month to the service date");
-    const fixedCashback = await fixOverstatedCashbackOnce();
-    if (fixedCashback > 0) logger.info({ fixedCashback }, "Corrected profit credits given before billed-quantity costs");
-    const repairedReminders = await repairShamsiReminderDates();
-    if (repairedReminders > 0) {
-      logger.info({ repairedReminders }, "Repaired reminder due dates saved with the Shamsi/Gregorian mix-up");
-    }
+/** Desktop / phone: one clinic, one database file. */
+async function prepareSingleClinic(): Promise<void> {
+  await prepareClinicDb(migrationsFolder);
+  logger.info("Database migrations applied successfully");
+  await seedAdminUser();
+}
+
+/** Online server (MULTI_TENANT=1): the clinic registry, plans, central SMS. */
+async function preparePlatform(): Promise<void> {
+  if (!process.env["JWT_SECRET"] && !process.env["SESSION_SECRET"]) {
+    throw new Error("JWT_SECRET is required on the online server");
+  }
+  const { ensurePlatformSchema, PLATFORM_DATA_DIR } = await import("./platform/store");
+  const { seedDefaultPlans } = await import("./platform/plans");
+  const { setMigrationsFolder, forEachActiveClinic } = await import("./platform/tenants");
+  const { installCentralSmsHooks } = await import("./platform/central-sms");
+  const { ensurePlatformAdmin } = await import("./platform/admin-routes");
+  await ensurePlatformSchema();
+  await seedDefaultPlans();
+  await ensurePlatformAdmin();
+  setMigrationsFolder(migrationsFolder);
+  installCentralSmsHooks();
+  setClinicIterator(forEachActiveClinic);
+  logger.info({ dataDir: PLATFORM_DATA_DIR }, "Online multi-clinic mode");
+}
+
+(isMultiTenant() ? preparePlatform() : prepareSingleClinic())
+  .then(() => {
     const onListening = (err?: Error) => {
       if (err) {
         logger.error({ err }, "Error listening on port");
@@ -61,6 +68,6 @@ snapshotBeforeMigrations(migrationsFolder, 3)
     else app.listen(port, onListening);
   })
   .catch((err) => {
-    logger.error({ err }, "Failed to apply database migrations");
+    logger.error({ err }, "Failed to start");
     process.exit(1);
   });

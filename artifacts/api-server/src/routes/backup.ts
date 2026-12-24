@@ -32,6 +32,7 @@ import {
   servicePriceHistoryTable,
   purchasesTable,
   purchaseProductsTable,
+  isMultiTenant,
 } from "@workspace/db";
 import { timingSafeEqual } from "node:crypto";
 import { logger } from "../lib/logger";
@@ -447,7 +448,8 @@ export const internalBackupRouter: IRouter = Router();
 
 // POST /api/backup/auto — گرفتن بکاپ خودکار (با رعایت throttle). فقط پوستهٔ دسکتاپ.
 internalBackupRouter.post("/backup/auto", async (req, res): Promise<void> => {
-  if (!isLoopback(req) || req.get("origin") != null || !hasTriggerToken(req)) {
+  // نسخهٔ آنلاین: بکاپ هر مطب را زمان‌بند سرور می‌گیرد، نه پوستهٔ دسکتاپ
+  if (isMultiTenant() || !isLoopback(req) || req.get("origin") != null || !hasTriggerToken(req)) {
     res.status(403).json({ error: "forbidden" });
     return;
   }

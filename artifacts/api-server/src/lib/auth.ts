@@ -1,7 +1,7 @@
 import jwt from "jsonwebtoken";
 import type { Request, Response, NextFunction, RequestHandler } from "express";
 import { eq } from "drizzle-orm";
-import { db, usersTable } from "@workspace/db";
+import { db, usersTable, currentTenantId, isMultiTenant } from "@workspace/db";
 
 // راز امضای توکن — در محیط production باید حتماً تنظیم شده باشد
 const JWT_SECRET = process.env.JWT_SECRET ?? process.env.SESSION_SECRET ?? "";
@@ -19,6 +19,8 @@ export interface JwtPayload {
   username: string;
   role: "admin" | "staff" | "laser_operator";
   permissions: string[];
+  /** Online mode: the clinic this account belongs to. */
+  tid?: number;
 }
 
 export function signToken(payload: JwtPayload): string {
@@ -44,7 +46,13 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
     return;
   }
   try {
-    req.jwtUser = verifyToken(header.slice(7));
+    const payload = verifyToken(header.slice(7));
+    // نسخهٔ آنلاین: توکن هر مطب فقط برای همان مطب معتبر است
+    if (isMultiTenant() && (payload.tid === undefined || payload.tid !== currentTenantId())) {
+      res.status(401).json({ message: "توکن نامعتبر یا منقضی شده است" });
+      return;
+    }
+    req.jwtUser = payload;
     next();
   } catch {
     res.status(401).json({ message: "توکن نامعتبر یا منقضی شده است" });

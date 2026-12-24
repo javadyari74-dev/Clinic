@@ -32,6 +32,8 @@ import {
   normalizePhone,
   toPersianDigits,
   formatToman,
+  usesCentralSmsPanel,
+  centralQuotaStatus,
 } from "../lib/sms";
 import { getUpcomingBirthdays } from "../lib/birthdays";
 import { birthdaySmsKey, markScheduledSms, upcomingBirthdayShamsiYear } from "../lib/scheduled-sms";
@@ -53,6 +55,18 @@ const router: IRouter = Router();
 // ── تنظیمات پنل ──────────────────────────────────────────────────────────────
 
 function settingsResponse(s: Awaited<ReturnType<typeof getSmsSettings>>) {
+  // نسخهٔ آنلاین: پنل مرکزی سامانه؛ نام کاربری، فرستنده و کدهای پترن آن به مطب‌ها نشان داده نمی‌شود
+  if (usesCentralSmsPanel()) {
+    const masked = { ...s, username: "", from: "" };
+    for (const k of Object.keys(masked) as (keyof typeof masked)[]) {
+      if (k.startsWith("bodyId")) (masked[k] as string) = "";
+    }
+    return { ...plainSettingsResponse(masked), hasPassword: true, centralPanel: true };
+  }
+  return { ...plainSettingsResponse(s), centralPanel: false };
+}
+
+function plainSettingsResponse(s: Awaited<ReturnType<typeof getSmsSettings>>) {
   // رمز عبور هرگز به کلاینت برنمی‌گردد؛ فقط وضعیت «تنظیم شده یا نه»
   return {
     username: s.username,
@@ -133,11 +147,15 @@ router.put("/sms/settings", async (req, res): Promise<void> => {
   }
 
   const writes: Array<[string, string]> = [];
+  const central = usesCentralSmsPanel();
   const put = (key: string, value: string) => writes.push([key, value]);
-  if (b.username !== undefined) put(SMS_SETTING_KEYS.username, b.username.trim());
-  // رمز خالی یعنی «بدون تغییر»
-  if (b.password !== undefined && b.password !== "") put(SMS_SETTING_KEYS.password, b.password);
-  if (b.from !== undefined) put(SMS_SETTING_KEYS.from, b.from.trim());
+  // پنل مرکزی: مطب فقط روشن/خاموش بودن رویدادها، ساعت‌ها و متن‌ها را تنظیم می‌کند
+  if (!central) {
+    if (b.username !== undefined) put(SMS_SETTING_KEYS.username, b.username.trim());
+    // رمز خالی یعنی «بدون تغییر»
+    if (b.password !== undefined && b.password !== "") put(SMS_SETTING_KEYS.password, b.password);
+    if (b.from !== undefined) put(SMS_SETTING_KEYS.from, b.from.trim());
+  }
   const boolFields = [
     "enabledAppointment", "enabledPayment", "enabledCommission", "enabledRecipientWelcome", "enabledSurvey",
     "enabledAppointmentReminder", "enabledFollowupReminder", "enabledBirthdayAuto",
@@ -157,10 +175,12 @@ router.put("/sms/settings", async (req, res): Promise<void> => {
   if (b.surveyThrottleDays !== undefined) {
     put(SMS_SETTING_KEYS.surveyThrottleDays, String(clampSurveyThrottleDays(b.surveyThrottleDays)));
   }
-  if (b.sendMode !== undefined) put(SMS_SETTING_KEYS.sendMode, b.sendMode);
-  for (const [field, key] of bodyIdFields) {
-    const value = b[field];
-    if (value !== undefined) put(key, value.trim());
+  if (!central) {
+    if (b.sendMode !== undefined) put(SMS_SETTING_KEYS.sendMode, b.sendMode);
+    for (const [field, key] of bodyIdFields) {
+      const value = b[field];
+      if (value !== undefined) put(key, value.trim());
+    }
   }
 
   if (writes.length > 0) {
@@ -298,6 +318,18 @@ router.put("/sms/templates", async (req, res): Promise<void> => {
 // ── اعتبار پنل (تست اتصال) ────────────────────────────────────────────────────
 
 router.get("/sms/credit", async (_req, res): Promise<void> => {
+  // پنل مرکزی: به‌جای اعتبار پنل سامانه، باقی‌ماندهٔ سهمیهٔ این ماهِ مطب
+  if (usesCentralSmsPanel()) {
+    const status = await centralQuotaStatus();
+    if (!status) {
+      res.json({ ok: false, error: "مطب مشخص نیست" });
+      return;
+    }
+    res.json(status.reason && status.quota === 0
+      ? { ok: false, error: status.reason }
+      : { ok: true, credit: Math.max(0, status.quota - status.used) });
+    return;
+  }
   const result = await getPanelCredit();
   res.json(result);
 });
@@ -430,6 +462,12 @@ router.post("/sms/send-pattern", async (req, res): Promise<void> => {
     return;
   }
   const { bodyId, args, patientId, phone } = parsed.data;
+
+  // با پنل مرکزی، کد پترن دلخواه می‌تواند پترن‌های خود سامانه (مثل کد ورود) باشد
+  if (usesCentralSmsPanel()) {
+    res.status(403).json({ error: "در نسخهٔ آنلاین ارسال با کد پترن دلخواه در دسترس نیست؛ از ارسال متنی استفاده کنید" });
+    return;
+  }
 
   if (!/^\d+$/.test(bodyId.trim())) {
     res.status(400).json({ error: "کد پترن باید فقط عدد باشد (مثلاً 465123)" });

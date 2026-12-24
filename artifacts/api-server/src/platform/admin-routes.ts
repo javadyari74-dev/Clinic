@@ -1,0 +1,317 @@
+// The platform owner's panel (online mode): clinics, subscriptions, plans and
+// the central SMS panel. Separate accounts from any clinic's users.
+import { Router, type IRouter, type Request, type Response, type NextFunction } from "express";
+import jwt from "jsonwebtoken";
+import bcrypt from "bcryptjs";
+import { sql } from "drizzle-orm";
+import { db, patientsTable, appointmentsTable } from "@workspace/db";
+import { logger } from "../lib/logger";
+import { SMS_SETTING_KEYS } from "../lib/sms";
+import { OWNER_REPORT_KEYS } from "../lib/owner-report";
+import { FEATURES, FEATURE_KEYS, deletePlan, effectivePlan, getPlan, listPlans, savePlan, type Plan } from "./plans";
+import { PLATFORM_SMS_KEYS, platformPanel, smsUsedThisMonth } from "./central-sms";
+import { getTenant, withClinic, type TenantRow } from "./tenants";
+import { exec, getPlatformSetting, q, q1, setPlatformSetting } from "./store";
+import { sendWithPanel } from "../lib/sms";
+
+const SECRET = process.env.JWT_SECRET ?? process.env.SESSION_SECRET ?? "dev-only-insecure-secret";
+
+interface AdminToken {
+  pa: true;
+  sub: number;
+  username: string;
+}
+
+/** Creates the first platform admin from PLATFORM_ADMIN_USERNAME / PLATFORM_ADMIN_PASSWORD. */
+export async function ensurePlatformAdmin(): Promise<void> {
+  const existing = await q1<{ n: number }>("SELECT COUNT(*) AS n FROM platform_admins");
+  if (Number(existing?.n ?? 0) > 0) return;
+  const username = (process.env.PLATFORM_ADMIN_USERNAME ?? "").trim().toLowerCase();
+  const password = process.env.PLATFORM_ADMIN_PASSWORD ?? "";
+  if (!username || password.length < 10) {
+    logger.warn("No platform admin yet: set PLATFORM_ADMIN_USERNAME and PLATFORM_ADMIN_PASSWORD (10+ characters) and restart");
+    return;
+  }
+  await exec("INSERT INTO platform_admins (username, password_hash) VALUES (?, ?)", [username, await bcrypt.hash(password, 12)]);
+  logger.info({ username }, "Platform admin created");
+}
+
+function requirePlatformAdmin(req: Request, res: Response, next: NextFunction): void {
+  const header = req.headers.authorization;
+  try {
+    if (!header?.startsWith("Bearer ")) throw new Error("no token");
+    const payload = jwt.verify(header.slice(7), SECRET) as Partial<AdminToken>;
+    if (payload.pa !== true) throw new Error("not an admin token");
+    (req as Request & { platformAdmin?: string }).platformAdmin = payload.username;
+    next();
+  } catch {
+    res.status(401).json({ message: "ورود مدیر سامانه لازم است" });
+  }
+}
+
+const router: IRouter = Router();
+
+// Login attempts are slowed per IP to stop password guessing.
+const failures = new Map<string, { count: number; until: number }>();
+
+router.post("/platform-admin/login", async (req, res) => {
+  const ip = req.ip || "unknown";
+  const f = failures.get(ip);
+  if (f && f.until > Date.now()) {
+    res.status(429).json({ message: "چند بار اشتباه وارد شد؛ چند دقیقهٔ دیگر تلاش کنید" });
+    return;
+  }
+  const username = String(req.body?.username ?? "").trim().toLowerCase();
+  const password = String(req.body?.password ?? "");
+  const admin = await q1<{ id: number; username: string; password_hash: string }>(
+    "SELECT * FROM platform_admins WHERE username = ?",
+    [username],
+  );
+  if (!admin || !(await bcrypt.compare(password, admin.password_hash))) {
+    const count = (f?.count ?? 0) + 1;
+    failures.set(ip, { count, until: count >= 5 ? Date.now() + 10 * 60_000 : 0 });
+    res.status(401).json({ message: "نام کاربری یا رمز عبور اشتباه است" });
+    return;
+  }
+  failures.delete(ip);
+  const token = jwt.sign({ pa: true, sub: admin.id, username: admin.username } satisfies AdminToken, SECRET, { expiresIn: "12h" });
+  res.json({ token, username: admin.username });
+});
+
+router.use("/platform-admin", requirePlatformAdmin);
+
+router.put("/platform-admin/password", async (req, res) => {
+  const username = (req as Request & { platformAdmin?: string }).platformAdmin!;
+  const current = String(req.body?.currentPassword ?? "");
+  const next = String(req.body?.newPassword ?? "");
+  const admin = await q1<{ id: number; password_hash: string }>("SELECT * FROM platform_admins WHERE username = ?", [username]);
+  if (!admin || !(await bcrypt.compare(current, admin.password_hash))) {
+    res.status(400).json({ message: "رمز فعلی اشتباه است" });
+    return;
+  }
+  if (next.length < 10) {
+    res.status(400).json({ message: "رمز جدید باید دست‌کم ۱۰ حرف باشد" });
+    return;
+  }
+  await exec("UPDATE platform_admins SET password_hash = ? WHERE id = ?", [await bcrypt.hash(next, 12), admin.id]);
+  res.json({ ok: true });
+});
+
+// ── Clinics ───────────────────────────────────────────────────────────────────
+async function tenantSummary(t: TenantRow) {
+  const eff = await effectivePlan(t);
+  return {
+    id: t.id,
+    code: t.code,
+    name: t.name,
+    ownerPhone: t.owner_phone,
+    status: t.status,
+    planKey: t.plan_key,
+    planExpiresAt: t.plan_expires_at,
+    effectivePlan: eff.plan.key,
+    effectivePlanName: eff.plan.name,
+    paid: eff.paid,
+    notes: t.notes,
+    createdAt: t.created_at,
+    lastSeenAt: t.last_seen_at,
+    smsUsedThisMonth: await smsUsedThisMonth(t.id),
+  };
+}
+
+router.get("/platform-admin/tenants", async (req, res) => {
+  const search = String(req.query.q ?? "").trim();
+  const rows = search
+    ? await q<TenantRow>(
+        "SELECT * FROM tenants WHERE name LIKE ? OR owner_phone LIKE ? OR code LIKE ? ORDER BY created_at DESC LIMIT 500",
+        [`%${search}%`, `%${search}%`, `%${search}%`],
+      )
+    : await q<TenantRow>("SELECT * FROM tenants ORDER BY created_at DESC LIMIT 500");
+  res.json(await Promise.all(rows.map(tenantSummary)));
+});
+
+router.get("/platform-admin/stats", async (_req, res) => {
+  const now = Math.floor(Date.now() / 1000);
+  const total = await q1<{ n: number }>("SELECT COUNT(*) AS n FROM tenants");
+  const paid = await q1<{ n: number }>(
+    "SELECT COUNT(*) AS n FROM tenants t JOIN plans p ON p.key = t.plan_key WHERE p.is_free = 0 AND (t.plan_expires_at IS NULL OR t.plan_expires_at > ?)",
+    [now],
+  );
+  const week = await q1<{ n: number }>("SELECT COUNT(*) AS n FROM tenants WHERE created_at > ?", [now - 7 * 86400]);
+  const active = await q1<{ n: number }>("SELECT COUNT(*) AS n FROM tenants WHERE last_seen_at > ?", [now - 7 * 86400]);
+  res.json({
+    clinics: Number(total?.n ?? 0),
+    paidClinics: Number(paid?.n ?? 0),
+    newThisWeek: Number(week?.n ?? 0),
+    activeThisWeek: Number(active?.n ?? 0),
+  });
+});
+
+router.get("/platform-admin/tenants/:id", async (req, res) => {
+  const t = await getTenant(Number(req.params.id));
+  if (!t) return void res.status(404).json({ message: "مطب پیدا نشد" });
+  const counts = await withClinic(t.id, async () => {
+    const patients = await db.select({ n: sql<number>`count(*)` }).from(patientsTable).get();
+    const appointments = await db.select({ n: sql<number>`count(*)` }).from(appointmentsTable).get();
+    return { patients: Number(patients?.n ?? 0), appointments: Number(appointments?.n ?? 0) };
+  });
+  const events = await q("SELECT * FROM subscription_events WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 50", [t.id]);
+  res.json({ ...(await tenantSummary(t)), ...counts, events });
+});
+
+// Grant/extend a plan by hand (e.g. bank transfer), suspend or re-activate.
+router.put("/platform-admin/tenants/:id", async (req, res) => {
+  const id = Number(req.params.id);
+  const t = await getTenant(id);
+  if (!t) return void res.status(404).json({ message: "مطب پیدا نشد" });
+  const b = req.body ?? {};
+  const admin = (req as Request & { platformAdmin?: string }).platformAdmin;
+
+  if (b.status !== undefined) {
+    if (b.status !== "active" && b.status !== "suspended") return void res.status(400).json({ message: "وضعیت نامعتبر" });
+    await exec("UPDATE tenants SET status = ? WHERE id = ?", [b.status, id]);
+  }
+  if (b.notes !== undefined) await exec("UPDATE tenants SET notes = ? WHERE id = ?", [String(b.notes).slice(0, 2000), id]);
+  if (b.name !== undefined && String(b.name).trim().length >= 2) {
+    await exec("UPDATE tenants SET name = ? WHERE id = ?", [String(b.name).trim().slice(0, 80), id]);
+  }
+  if (b.planKey !== undefined) {
+    const planKey = b.planKey === null || b.planKey === "" ? null : String(b.planKey);
+    if (planKey && !(await getPlan(planKey))) return void res.status(400).json({ message: "پلن پیدا نشد" });
+    // expiresAt: unix seconds, or null = no end date; extendDays adds to the later of now / current end.
+    let expiresAt: number | null = b.expiresAt === undefined ? t.plan_expires_at : b.expiresAt === null ? null : Number(b.expiresAt);
+    if (b.extendDays !== undefined && planKey) {
+      const now = Math.floor(Date.now() / 1000);
+      const base = t.plan_key === planKey && t.plan_expires_at && t.plan_expires_at > now ? Number(t.plan_expires_at) : now;
+      expiresAt = base + Math.round(Number(b.extendDays) * 86400);
+    }
+    await exec("UPDATE tenants SET plan_key = ?, plan_expires_at = ? WHERE id = ?", [planKey, planKey ? expiresAt : null, id]);
+    await exec(
+      "INSERT INTO subscription_events (tenant_id, plan_key, expires_at, source, note) VALUES (?, ?, ?, 'admin', ?)",
+      [id, planKey, planKey ? expiresAt : null, `توسط ${admin}${b.note ? `: ${String(b.note).slice(0, 300)}` : ""}`],
+    );
+  }
+  res.json(await tenantSummary((await getTenant(id))!));
+});
+
+// ── Plans ─────────────────────────────────────────────────────────────────────
+router.get("/platform-admin/plans", async (_req, res) => {
+  res.json({ plans: await listPlans(), features: FEATURES });
+});
+
+function planFromBody(key: string, b: Record<string, unknown>, existing?: Plan): Plan | string {
+  const name = String(b.name ?? existing?.name ?? "").trim();
+  if (!name) return "نام پلن را وارد کنید";
+  const features = Array.isArray(b.features) ? b.features.map(String).filter((f) => FEATURE_KEYS.has(f)) : existing?.features ?? [];
+  const int = (v: unknown, fallback: number) => (v === undefined || v === null || v === "" ? fallback : Math.max(0, Math.round(Number(v)) || 0));
+  return {
+    key,
+    name,
+    description: String(b.description ?? existing?.description ?? ""),
+    features,
+    smsMonthlyQuota: int(b.smsMonthlyQuota, existing?.smsMonthlyQuota ?? 0),
+    maxUsers: Math.max(1, int(b.maxUsers, existing?.maxUsers ?? 1)),
+    priceToman: int(b.priceToman, existing?.priceToman ?? 0),
+    durationDays: int(b.durationDays, existing?.durationDays ?? 0),
+    isFree: b.isFree === undefined ? existing?.isFree ?? false : Boolean(b.isFree),
+    bazaarSku: b.bazaarSku === undefined ? existing?.bazaarSku ?? null : String(b.bazaarSku || "") || null,
+    myketSku: b.myketSku === undefined ? existing?.myketSku ?? null : String(b.myketSku || "") || null,
+    sortOrder: int(b.sortOrder, existing?.sortOrder ?? 0),
+    active: b.active === undefined ? existing?.active ?? true : Boolean(b.active),
+  };
+}
+
+router.put("/platform-admin/plans/:key", async (req, res) => {
+  const key = String(req.params.key).trim();
+  if (!/^[a-z0-9_]{2,40}$/.test(key)) return void res.status(400).json({ message: "شناسهٔ پلن فقط حروف کوچک انگلیسی، عدد و _" });
+  const existing = await getPlan(key);
+  const plan = planFromBody(key, req.body ?? {}, existing);
+  if (typeof plan === "string") return void res.status(400).json({ message: plan });
+  if (key === "free") plan.isFree = true;
+  await savePlan(plan);
+  res.json(await getPlan(key));
+});
+
+router.delete("/platform-admin/plans/:key", async (req, res) => {
+  const key = String(req.params.key);
+  const inUse = await q1<{ n: number }>("SELECT COUNT(*) AS n FROM tenants WHERE plan_key = ?", [key]);
+  if (Number(inUse?.n ?? 0) > 0) return void res.status(409).json({ message: "این پلن به مطب‌هایی داده شده؛ به‌جای حذف، غیرفعالش کنید" });
+  try {
+    await deletePlan(key);
+  } catch (err) {
+    return void res.status(400).json({ message: (err as Error).message });
+  }
+  res.status(204).end();
+});
+
+// ── Platform settings (central SMS panel, app name) ─────────────────────────────
+const CENTRAL_PATTERN_KEYS: Record<string, string> = {
+  otp: PLATFORM_SMS_KEYS.otpBodyId,
+  appointment: SMS_SETTING_KEYS.bodyIdAppointment,
+  payment: SMS_SETTING_KEYS.bodyIdPayment,
+  paymentLoyalty: SMS_SETTING_KEYS.bodyIdPaymentLoyalty,
+  commission: SMS_SETTING_KEYS.bodyIdCommission,
+  birthday: SMS_SETTING_KEYS.bodyIdBirthday,
+  survey: SMS_SETTING_KEYS.bodyIdSurvey,
+  recipientWelcome: SMS_SETTING_KEYS.bodyIdRecipientWelcome,
+  appointmentReminder: SMS_SETTING_KEYS.bodyIdAppointmentReminder,
+  followupReminder: SMS_SETTING_KEYS.bodyIdFollowupReminder,
+  loyaltyWelcome: SMS_SETTING_KEYS.bodyIdLoyaltyWelcome,
+  loyaltyTierUp: SMS_SETTING_KEYS.bodyIdLoyaltyTierUp,
+  loyaltyExpiry: SMS_SETTING_KEYS.bodyIdLoyaltyExpiry,
+  loyaltyReferral: SMS_SETTING_KEYS.bodyIdLoyaltyReferral,
+  loyaltyNotify: SMS_SETTING_KEYS.bodyIdLoyaltyNotify,
+  loyaltyBalance: SMS_SETTING_KEYS.bodyIdLoyaltyBalance,
+  ownerReport: OWNER_REPORT_KEYS.bodyId,
+  ownerPayment: OWNER_REPORT_KEYS.perPaymentBodyId,
+};
+
+async function settingsResponse() {
+  const patterns: Record<string, string> = {};
+  for (const [name, key] of Object.entries(CENTRAL_PATTERN_KEYS)) patterns[name] = (await getPlatformSetting(key)) ?? "";
+  return {
+    appName: (await getPlatformSetting("app_name")) ?? "",
+    supportPhone: (await getPlatformSetting("support_phone")) ?? "",
+    smsUsername: (await getPlatformSetting(PLATFORM_SMS_KEYS.username)) ?? "",
+    smsHasPassword: Boolean(await getPlatformSetting(PLATFORM_SMS_KEYS.password)),
+    smsFrom: (await getPlatformSetting(PLATFORM_SMS_KEYS.from)) ?? "",
+    smsSendMode: (await getPlatformSetting(PLATFORM_SMS_KEYS.sendMode)) === "pattern" ? "pattern" : "normal",
+    patterns,
+  };
+}
+
+router.get("/platform-admin/settings", async (_req, res) => {
+  res.json(await settingsResponse());
+});
+
+router.put("/platform-admin/settings", async (req, res) => {
+  const b = req.body ?? {};
+  const str = (v: unknown) => String(v ?? "").trim();
+  if (b.patterns && typeof b.patterns === "object") {
+    for (const [name, value] of Object.entries(b.patterns as Record<string, unknown>)) {
+      if (!(name in CENTRAL_PATTERN_KEYS)) continue;
+      if (str(value) && !/^\d+$/.test(str(value))) return void res.status(400).json({ message: "کد پترن باید فقط رقم باشد" });
+    }
+  }
+  if (b.appName !== undefined) await setPlatformSetting("app_name", str(b.appName).slice(0, 80) || null);
+  if (b.supportPhone !== undefined) await setPlatformSetting("support_phone", str(b.supportPhone).slice(0, 40) || null);
+  if (b.smsUsername !== undefined) await setPlatformSetting(PLATFORM_SMS_KEYS.username, str(b.smsUsername) || null);
+  if (b.smsPassword) await setPlatformSetting(PLATFORM_SMS_KEYS.password, String(b.smsPassword));
+  if (b.smsFrom !== undefined) await setPlatformSetting(PLATFORM_SMS_KEYS.from, str(b.smsFrom) || null);
+  if (b.smsSendMode !== undefined) await setPlatformSetting(PLATFORM_SMS_KEYS.sendMode, b.smsSendMode === "pattern" ? "pattern" : "normal");
+  if (b.patterns && typeof b.patterns === "object") {
+    for (const [name, value] of Object.entries(b.patterns as Record<string, unknown>)) {
+      const key = CENTRAL_PATTERN_KEYS[name];
+      if (key) await setPlatformSetting(key, str(value) || null);
+    }
+  }
+  res.json(await settingsResponse());
+});
+
+router.post("/platform-admin/settings/test-sms", async (req, res) => {
+  const panel = await platformPanel();
+  if (!panel) return void res.json({ ok: false, error: "نام کاربری و رمز پنل را ذخیره کنید" });
+  const to = String(req.body?.phone ?? "").trim();
+  res.json(await sendWithPanel(panel, to, { text: "پیامک آزمایشی پنل مرکزی سامانه" }));
+});
+
+export default router;

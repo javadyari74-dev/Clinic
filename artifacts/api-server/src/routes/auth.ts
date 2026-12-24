@@ -1,7 +1,7 @@
 import { Router } from "express";
 import bcrypt from "bcryptjs";
 import { and, eq, ne } from "drizzle-orm";
-import { db, usersTable } from "@workspace/db";
+import { db, usersTable, currentTenantId } from "@workspace/db";
 import { signToken, requireAuth, requireAdmin } from "../lib/auth";
 
 const router = Router();
@@ -33,6 +33,7 @@ router.post("/auth/login", async (req, res) => {
     username: user.username,
     role: user.role as "admin" | "staff" | "laser_operator",
     permissions,
+    ...(currentTenantId() !== null ? { tid: currentTenantId()! } : {}),
   });
   res.json({ token, user: { id: user.id, username: user.username, role: user.role, permissions } });
 });

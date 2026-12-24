@@ -6,7 +6,7 @@ import { logger } from "./logger";
 import { shamsiMonthBounds, tehranTodayBounds } from "./tehran-period";
 import { SHAMSI_MONTHS, shamsiDateText, tehranParts, tehranShamsi } from "./tehran-time";
 import { claimScheduledSms, finishScheduledSms } from "./scheduled-sms";
-import { clampHour, formatToman, toPersianDigits, getSmsSettings, normalizePhone, renderTemplate, sendSms, type SmsSettings } from "./sms";
+import { clampHour, formatToman, toPersianDigits, getSmsSettings, normalizePhone, renderTemplate, sendSms, type SmsSettings, usesCentralSmsPanel, centralPatternCode } from "./sms";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // گزارش مالی روزانهٔ مدیر: هر روز از ساعت تعیین‌شده (به وقت تهران) یک پیامک به
@@ -98,6 +98,12 @@ export async function getOwnerReportSettings(): Promise<OwnerReportSettings> {
     perPaymentEnabled: map.get(OWNER_REPORT_KEYS.perPaymentEnabled) === "true",
     perPaymentTemplate: perPaymentTemplate && perPaymentTemplate.trim() ? perPaymentTemplate : DEFAULT_OWNER_PAYMENT_TEMPLATE,
     perPaymentBodyId: (map.get(OWNER_REPORT_KEYS.perPaymentBodyId) ?? "").trim(),
+    ...(usesCentralSmsPanel()
+      ? {
+          bodyId: (await centralPatternCode(OWNER_REPORT_KEYS.bodyId)) ?? "",
+          perPaymentBodyId: (await centralPatternCode(OWNER_REPORT_KEYS.perPaymentBodyId)) ?? "",
+        }
+      : {}),
   };
 }
 

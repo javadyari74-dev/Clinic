@@ -1,6 +1,7 @@
 import { drizzle } from "drizzle-orm/libsql";
 import { sql } from "drizzle-orm";
 import { createClient } from "@libsql/client";
+import { AsyncLocalStorage } from "node:async_hooks";
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
@@ -10,8 +11,62 @@ import * as schema from "./schema";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const DB_PATH = process.env.SQLITE_DB_PATH ?? path.join(__dirname, "../../../clinic.db");
 
-const client = createClient({ url: `file:${DB_PATH}` });
-export const db = drizzle(client, { schema });
+export type ClinicDb = ReturnType<typeof drizzle<typeof schema>>;
+
+/** Opens a clinic database file (one clinic = one SQLite file). */
+export function openClinicDb(filePath: string): ClinicDb {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  return drizzle(createClient({ url: `file:${filePath}` }), { schema });
+}
+
+// ── Which clinic's database does `db` mean right now? ──────────────────────
+// Desktop, the standalone phone app and the tests have exactly one clinic:
+// DB_PATH. The online (multi-clinic) server runs each request and each
+// scheduled job inside runWithClinicDb(), so the same `db` used everywhere
+// in the server reaches that clinic's own file. With MULTI_TENANT=1, using
+// `db` outside such a context is a bug and throws, so data can never land in
+// the wrong clinic.
+type ClinicContext = { db: ClinicDb; dbPath: string; tenantId: number | null };
+const clinicStorage = new AsyncLocalStorage<ClinicContext>();
+const MULTI_TENANT = process.env.MULTI_TENANT === "1";
+
+let defaultDb: ClinicDb | null = null;
+function getDefaultDb(): ClinicDb {
+  if (MULTI_TENANT) {
+    throw new Error("No clinic selected for this database access (MULTI_TENANT=1)");
+  }
+  if (!defaultDb) defaultDb = openClinicDb(DB_PATH);
+  return defaultDb;
+}
+
+function currentDb(): ClinicDb {
+  return clinicStorage.getStore()?.db ?? getDefaultDb();
+}
+
+/** Runs fn (and everything it awaits) against the given clinic's database. */
+export function runWithClinicDb<T>(ctx: ClinicContext, fn: () => T): T {
+  return clinicStorage.run(ctx, fn);
+}
+
+/** The clinic of the current request/job, or null in single-clinic mode. */
+export function currentTenantId(): number | null {
+  return clinicStorage.getStore()?.tenantId ?? null;
+}
+
+/** Path of the current clinic's database file. */
+export function currentDbPath(): string {
+  return clinicStorage.getStore()?.dbPath ?? DB_PATH;
+}
+
+export const isMultiTenant = (): boolean => MULTI_TENANT;
+
+export const db: ClinicDb = new Proxy({} as ClinicDb, {
+  get(_target, prop) {
+    const target = currentDb();
+    const value = Reflect.get(target, prop, target);
+    return typeof value === "function" ? value.bind(target) : value;
+  },
+});
 
 // drizzle's libsql migrator decides whether to run a migration purely by
 // comparing each migration's `when` timestamp against the single newest
@@ -228,7 +283,8 @@ export async function snapshotBeforeMigrations(
   keep = 3,
 ): Promise<{ path: string | null; error?: string }> {
   try {
-    if (!fs.existsSync(DB_PATH) || fs.statSync(DB_PATH).size === 0) return { path: null };
+    const dbPath = currentDbPath();
+    if (!fs.existsSync(dbPath) || fs.statSync(dbPath).size === 0) return { path: null };
     const journalPath = path.join(migrationsFolder, "meta", "_journal.json");
     if (!fs.existsSync(journalPath)) return { path: null };
     const journal = JSON.parse(fs.readFileSync(journalPath, "utf-8")) as { entries: { when: number }[] };
@@ -257,8 +313,8 @@ export async function snapshotBeforeMigrations(
       if (!migrationsPending && !fixesPending) return { path: null };
     }
 
-    const dir = path.dirname(DB_PATH);
-    const base = path.basename(DB_PATH).replace(/\.db$/i, "");
+    const dir = path.dirname(dbPath);
+    const base = path.basename(dbPath).replace(/\.db$/i, "");
     const p = (n: number) => String(n).padStart(2, "0");
     const d = new Date();
     const stamp = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}`;

@@ -1,0 +1,278 @@
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import express from "express";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import type { AddressInfo } from "node:net";
+import { fileURLToPath } from "node:url";
+
+// نسخهٔ آنلاین (چندمطبی): ثبت‌نام با کد پیامکی، جدا بودن کامل دادهٔ مطب‌ها،
+// قفل امکانات اشتراک، سهمیهٔ پیامک پنل مرکزی و پنل مدیر سامانه.
+
+vi.mock("../src/lib/logger", () => ({
+  logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn(), child: () => ({}) },
+}));
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const MIGRATIONS_DIR = path.resolve(__dirname, "../../../lib/db/migrations");
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "multi-tenant-test-"));
+process.env.MULTI_TENANT = "1";
+process.env.PLATFORM_DATA_DIR = tmpDir;
+process.env.JWT_SECRET = "test-secret-for-multi-tenant";
+process.env.PLATFORM_ADMIN_USERNAME = "owner";
+process.env.PLATFORM_ADMIN_PASSWORD = "very-long-password";
+
+let server: http.Server;
+let base: string;
+let otp: typeof import("../src/platform/otp");
+let store: typeof import("../src/platform/store");
+
+// پنل ملی‌پیامک جعلی: هر ارسال موفق است و ثبت می‌شود
+const panelCalls: { endpoint: string; body: Record<string, unknown> }[] = [];
+const realFetch = globalThis.fetch;
+
+beforeAll(async () => {
+  vi.stubGlobal("fetch", async (url: string | URL, init?: RequestInit) => {
+    const u = String(url);
+    if (u.includes("payamak-panel.com")) {
+      const endpoint = u.split("/").pop()!;
+      panelCalls.push({ endpoint, body: JSON.parse(String(init?.body ?? "{}")) });
+      return new Response(JSON.stringify({ RetStatus: 1, Value: "12345678901234", StrRetStatus: "Ok" }), { status: 200 });
+    }
+    return realFetch(url, init);
+  });
+
+  store = await import("../src/platform/store");
+  const plans = await import("../src/platform/plans");
+  const tenants = await import("../src/platform/tenants");
+  const central = await import("../src/platform/central-sms");
+  const admin = await import("../src/platform/admin-routes");
+  otp = await import("../src/platform/otp");
+  await store.ensurePlatformSchema();
+  await plans.seedDefaultPlans();
+  await admin.ensurePlatformAdmin();
+  tenants.setMigrationsFolder(MIGRATIONS_DIR);
+  central.installCentralSmsHooks();
+
+  const { default: platformRouter, resolveClinic } = await import("../src/platform/routes");
+  const { default: router } = await import("../src/routes");
+  const app = express();
+  app.use(express.json({ limit: "10mb" }));
+  app.use("/api", resolveClinic);
+  app.use("/api", platformRouter);
+  app.use("/api", admin.default);
+  app.use("/api", router);
+  server = http.createServer(app);
+  await new Promise<void>((r) => server.listen(0, r));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;
+});
+
+afterAll(async () => {
+  vi.unstubAllGlobals();
+  await new Promise<void>((r) => server.close(() => r()));
+});
+
+async function api(method: string, p: string, body?: unknown, token?: string) {
+  const headers: Record<string, string> = {};
+  if (token) headers.authorization = `Bearer ${token}`;
+  if (body !== undefined) headers["content-type"] = "application/json";
+  const res = await realFetch(`${base}${p}`, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
+  const text = await res.text();
+  let json: any = null;
+  try {
+    json = text ? JSON.parse(text) : null;
+  } catch {
+    json = text;
+  }
+  return { status: res.status, body: json };
+}
+
+let ipCounter = 0;
+async function getCode(phone: string): Promise<string> {
+  // هر درخواست کد از یک آی‌پی متفاوت تا سقف آی‌پی در آزمون اثر نکند
+  await store.exec("DELETE FROM otp_codes WHERE phone = ?", [phone]);
+  const r = await api("POST", "/platform/otp/request", { phone, _ip: ipCounter++ });
+  expect(r.status).toBe(200);
+  expect(otp.lastOtpForTests?.phone).toBe(phone);
+  return otp.lastOtpForTests!.code;
+}
+
+async function signUp(phone: string, clinicName: string) {
+  const code = await getCode(phone);
+  const v = await api("POST", "/platform/otp/verify", { phone, code });
+  expect(v.status).toBe(200);
+  expect(v.body.needsSignup).toBe(true);
+  const s = await api("POST", "/platform/signup", { signupToken: v.body.signupToken, clinicName });
+  expect(s.status).toBe(201);
+  return s.body as { token: string; clinic: { code: string; name: string } };
+}
+
+let clinicA: { token: string; clinic: { code: string; name: string } };
+let clinicB: { token: string; clinic: { code: string; name: string } };
+
+describe("sign-up and login by SMS code", () => {
+  it("signs up a new clinic and logs its owner in", async () => {
+    clinicA = await signUp("09120000001", "مطب الف");
+    expect(clinicA.clinic.code).toMatch(/^\d{6}$/);
+    const me = await api("GET", "/clinic/me", undefined, clinicA.token);
+    expect(me.status).toBe(200);
+    expect(me.body.clinic.name).toBe("مطب الف");
+    expect(me.body.plan.key).toBe("free");
+    expect(me.body.plan.paid).toBe(false);
+  });
+
+  it("logs an existing owner in with a new code", async () => {
+    const code = await getCode("09120000001");
+    const v = await api("POST", "/platform/otp/verify", { phone: "۰۹۱۲۰۰۰۰۰۰۱", code });
+    expect(v.status).toBe(200);
+    expect(v.body.needsSignup).toBe(false);
+    expect(v.body.clinic.code).toBe(clinicA.clinic.code);
+    expect(typeof v.body.token).toBe("string");
+  });
+
+  it("rejects a wrong code, and a used code", async () => {
+    const code = await getCode("09120000009");
+    const wrong = await api("POST", "/platform/otp/verify", { phone: "09120000009", code: code === "11111" ? "22222" : "11111" });
+    expect(wrong.status).toBe(401);
+    const ok = await api("POST", "/platform/otp/verify", { phone: "09120000009", code });
+    expect(ok.status).toBe(200);
+    const again = await api("POST", "/platform/otp/verify", { phone: "09120000009", code });
+    expect(again.status).toBe(401);
+  });
+
+  it("limits how often a code can be requested", async () => {
+    await store.exec("DELETE FROM otp_codes WHERE phone = ?", ["09120000008"]);
+    expect((await api("POST", "/platform/otp/request", { phone: "09120000008" })).status).toBe(200);
+    expect((await api("POST", "/platform/otp/request", { phone: "09120000008" })).status).toBe(429);
+  });
+
+  it("refuses a sign-up without a verified number", async () => {
+    const s = await api("POST", "/platform/signup", { signupToken: "nope", clinicName: "مطب جعلی" });
+    expect(s.status).toBe(401);
+  });
+});
+
+describe("each clinic sees only its own data", () => {
+  it("keeps patients apart", async () => {
+    clinicB = await signUp("09120000002", "مطب ب");
+    const p = await api("POST", "/patients", { fileNumber: "1", name: "بیمار مطب الف", phone: "09121111111" }, clinicA.token);
+    expect(p.status).toBe(201);
+    const listA = await api("GET", "/patients", undefined, clinicA.token);
+    const listB = await api("GET", "/patients", undefined, clinicB.token);
+    const names = (r: { body: any }) => (Array.isArray(r.body) ? r.body : r.body.data ?? []).map((x: any) => x.name);
+    expect(names(listA)).toContain("بیمار مطب الف");
+    expect(names(listB)).not.toContain("بیمار مطب الف");
+  });
+
+  it("keeps each clinic's database in its own file", () => {
+    const dirs = fs.readdirSync(path.join(tmpDir, "clinics"));
+    expect(dirs.length).toBeGreaterThanOrEqual(2);
+    for (const d of dirs) expect(fs.existsSync(path.join(tmpDir, "clinics", d, "clinic.db"))).toBe(true);
+  });
+
+  it("logs staff in with the clinic code", async () => {
+    // مدیر مطب الف یک کاربر می‌سازد؟ در پلن رایگان فقط ۱ کاربر مجاز است
+    const add = await api("POST", "/users", { username: "reception", password: "pass1234", role: "staff", permissions: [] }, clinicA.token);
+    expect(add.status).toBe(402);
+    expect(add.body.feature).toBe("multi_user");
+
+    const wrongClinic = await api("POST", "/auth/login", { clinicCode: "000000", username: "x", password: "y" });
+    expect(wrongClinic.status).toBe(401);
+    const noClinic = await api("POST", "/auth/login", { username: "x", password: "y" });
+    expect(noClinic.status).toBe(400);
+  });
+
+  it("rejects a token without a clinic", async () => {
+    const auth = await import("../src/lib/auth");
+    const stray = auth.signToken({ sub: 1, username: "x", role: "admin", permissions: [] });
+    expect((await api("GET", "/patients", undefined, stray)).status).toBe(401);
+  });
+});
+
+describe("plan locks", () => {
+  it("locks paid sections on the free plan and keeps shared reads open", async () => {
+    expect((await api("GET", "/inventory", undefined, clinicA.token)).status).toBe(402);
+    expect((await api("GET", "/accounting/summary", undefined, clinicA.token)).status).toBe(402);
+    expect((await api("GET", "/discounts", undefined, clinicA.token)).status).toBe(200);
+    expect((await api("GET", "/commission-recipients", undefined, clinicA.token)).status).toBe(200);
+    expect((await api("GET", "/sms/settings", undefined, clinicA.token)).status).toBe(200);
+  });
+
+  it("opens them once the platform admin grants a paid plan", async () => {
+    const login = await api("POST", "/platform-admin/login", { username: "owner", password: "very-long-password" });
+    expect(login.status).toBe(200);
+    const adminToken = login.body.token as string;
+    expect((await api("GET", "/platform-admin/tenants", undefined, clinicA.token)).status).toBe(401);
+
+    const list = await api("GET", "/platform-admin/tenants", undefined, adminToken);
+    const a = list.body.find((t: any) => t.code === clinicA.clinic.code);
+    const upd = await api("PUT", `/platform-admin/tenants/${a.id}`, { planKey: "pro_monthly", extendDays: 30, note: "کارت به کارت" }, adminToken);
+    expect(upd.status).toBe(200);
+    expect(upd.body.effectivePlan).toBe("pro_monthly");
+
+    expect((await api("GET", "/inventory", undefined, clinicA.token)).status).toBe(200);
+    expect((await api("GET", "/inventory", undefined, clinicB.token)).status).toBe(402);
+    const add = await api("POST", "/users", { username: "reception", password: "pass1234", role: "staff", permissions: [] }, clinicA.token);
+    expect(add.status).toBe(201);
+
+    // ورود کارمند با کد مطب
+    const staff = await api("POST", "/auth/login", { clinicCode: clinicA.clinic.code, username: "reception", password: "pass1234" });
+    expect(staff.status).toBe(200);
+    const other = await api("POST", "/auth/login", { clinicCode: clinicB.clinic.code, username: "reception", password: "pass1234" });
+    expect(other.status).toBe(401);
+  });
+
+  it("suspends a clinic", async () => {
+    const adminToken = (await api("POST", "/platform-admin/login", { username: "owner", password: "very-long-password" })).body.token;
+    const list = await api("GET", "/platform-admin/tenants", undefined, adminToken);
+    const b = list.body.find((t: any) => t.code === clinicB.clinic.code);
+    await api("PUT", `/platform-admin/tenants/${b.id}`, { status: "suspended" }, adminToken);
+    expect((await api("GET", "/patients", undefined, clinicB.token)).status).toBe(403);
+    await api("PUT", `/platform-admin/tenants/${b.id}`, { status: "active" }, adminToken);
+    expect((await api("GET", "/patients", undefined, clinicB.token)).status).toBe(200);
+  });
+});
+
+describe("central SMS panel", () => {
+  it("hides the platform panel from clinics and counts each clinic's quota", async () => {
+    const adminToken = (await api("POST", "/platform-admin/login", { username: "owner", password: "very-long-password" })).body.token;
+    const set = await api("PUT", "/platform-admin/settings", {
+      smsUsername: "platform-user", smsPassword: "platform-key", smsFrom: "5000123", smsSendMode: "normal",
+    }, adminToken);
+    expect(set.status).toBe(200);
+    expect(set.body.smsHasPassword).toBe(true);
+    expect(JSON.stringify(set.body)).not.toContain("platform-key");
+
+    const s = await api("GET", "/sms/settings", undefined, clinicA.token);
+    expect(s.body.centralPanel).toBe(true);
+    expect(s.body.username).toBe("");
+    // مطب نمی‌تواند پنل را عوض کند
+    await api("PUT", "/sms/settings", { username: "hacker", password: "x", from: "1" }, clinicA.token);
+    expect((await store.getPlatformSetting("sms_username"))).toBe("platform-user");
+
+    // پلن ماهانه: ۳۰۰ پیامک؛ سهمیه را به مرز می‌رسانیم
+    const patients = await api("GET", "/patients", undefined, clinicA.token);
+    const ids = (Array.isArray(patients.body) ? patients.body : patients.body.data).map((x: any) => x.id);
+    panelCalls.length = 0;
+    const send = await api("POST", "/sms/send", { message: "سلام", patientIds: ids }, clinicA.token);
+    expect(send.status).toBe(200);
+    expect(send.body.errors ?? []).toEqual([]);
+    expect(send.body.sent).toBe(1);
+    expect(panelCalls[0].body.username).toBe("platform-user");
+
+    const credit = await api("GET", "/sms/credit", undefined, clinicA.token);
+    expect(credit.body).toEqual({ ok: true, credit: 299 });
+
+    const central = await import("../src/platform/central-sms");
+    const a = (await store.q1<{ id: number }>("SELECT id FROM tenants WHERE code = ?", [clinicA.clinic.code]))!;
+    await store.exec("UPDATE sms_usage SET sent = 300 WHERE tenant_id = ? AND month = ?", [a.id, central.currentMonth()]);
+    const blocked = await api("POST", "/sms/send", { message: "سلام", patientIds: ids }, clinicA.token);
+    expect(blocked.body.sent).toBe(0);
+  });
+
+  it("does not let a free clinic send SMS", async () => {
+    expect((await api("POST", "/sms/send", { message: "سلام", patientIds: [1] }, clinicB.token)).status).toBe(402);
+  });
+});

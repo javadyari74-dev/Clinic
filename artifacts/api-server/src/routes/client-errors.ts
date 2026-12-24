@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import { desc } from "drizzle-orm";
-import { db, clientErrorsTable } from "@workspace/db";
+import { db, clientErrorsTable, currentTenantId, isMultiTenant } from "@workspace/db";
 import { requireAdmin } from "../lib/auth";
 import { logger } from "../lib/logger";
 
@@ -121,6 +121,12 @@ function isRateLimited(client: string, now: number): boolean {
 // logged server-side and persisted so an admin can review it in-app later.
 router.post("/client-errors", async (req, res) => {
   const body = (req.body ?? {}) as Record<string, unknown>;
+  // نسخهٔ آنلاین بدون توکن: معلوم نیست گزارش مال کدام مطب است؛ فقط در لاگ سرور
+  if (isMultiTenant() && currentTenantId() === null) {
+    logger.warn({ message: String(body.message ?? "").slice(0, 300) }, "Client error without clinic");
+    res.status(204).end();
+    return;
+  }
 
   const report = {
     message: asString(body.message, 2000) ?? "Unknown client error",
