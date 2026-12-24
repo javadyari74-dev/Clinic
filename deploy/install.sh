@@ -131,8 +131,13 @@ done
 
 DOMAIN_NOW="$(grep '^DOMAIN=' "$ENV_FILE" | cut -d= -f2-)"
 if [ "$DOMAIN_NOW" = ":80" ] || [ -z "$DOMAIN_NOW" ]; then
-  IP="$(curl -fsS --max-time 10 https://api.ipify.org 2>/dev/null || hostname -I | awk '{print $1}')"
-  URL="http://$IP"
+  IP=""
+  for svc in https://api.ipify.org https://ifconfig.me/ip https://icanhazip.com https://ipinfo.io/ip; do
+    IP="$(curl -fsS --max-time 6 "$svc" 2>/dev/null | tr -d '[:space:]')" || IP=""
+    printf '%s' "$IP" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' && break
+    IP=""
+  done
+  URL="http://${IP:-IP-عمومی-سرور}"
   NOTE="(موقت و بدون رمزنگاری؛ بعد از گرفتن دامنه، DOMAIN را در deploy/.env بنویسید و دوباره همین اسکریپت را اجرا کنید)"
 else
   URL="https://$DOMAIN_NOW"
