@@ -18,6 +18,7 @@ if (!rawPort) {
 }
 
 const port = Number(rawPort);
+const host = process.env["HOST"] || undefined;
 
 if (Number.isNaN(port) || port <= 0) {
   throw new Error(`Invalid PORT value: "${rawPort}"`);
@@ -46,14 +47,18 @@ snapshotBeforeMigrations(migrationsFolder, 3)
     if (repairedReminders > 0) {
       logger.info({ repairedReminders }, "Repaired reminder due dates saved with the Shamsi/Gregorian mix-up");
     }
-    app.listen(port, (err) => {
+    const onListening = (err?: Error) => {
       if (err) {
         logger.error({ err }, "Error listening on port");
         process.exit(1);
       }
-      logger.info({ port }, "Server listening");
+      logger.info({ port, host: host ?? "*" }, "Server listening");
       startSchedulers();
-    });
+    };
+    // HOST (optional) limits which interface the server binds to; the Android
+    // app sets 127.0.0.1 so the clinic data is reachable only from the phone.
+    if (host) app.listen(port, host, onListening);
+    else app.listen(port, onListening);
   })
   .catch((err) => {
     logger.error({ err }, "Failed to apply database migrations");

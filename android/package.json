@@ -1,0 +1,12 @@
+{
+  "name": "doctor-yari-clinic-android",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Standalone Android build of the Doctor Yari Clinic app (Node server + SQLite inside the phone)",
+  "scripts": {
+    "assemble": "node scripts/assemble.mjs"
+  },
+  "dependencies": {
+    "sql.js": "1.17.0"
+  }
+}

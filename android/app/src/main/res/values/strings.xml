@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">مطب دکتر یاری</string>
+    <string name="starting">در حال آماده‌سازی برنامه…</string>
+    <string name="first_start">اولین اجرا: آماده‌سازی پایگاه داده…</string>
+    <string name="start_failed">برنامه اجرا نشد</string>
+    <string name="retry">تلاش دوباره</string>
+    <string name="saved_to_downloads">در پوشهٔ Download ذخیره شد: %1$s</string>
+    <string name="save_failed">ذخیرهٔ فایل انجام نشد</string>
+    <string name="share_file">ارسال یا ذخیرهٔ فایل</string>
+    <string name="no_app">برنامه‌ای برای این کار پیدا نشد</string>
+    <string name="print_job">رسید مطب دکتر یاری</string>
+</resources>

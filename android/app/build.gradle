@@ -1,0 +1,86 @@
+plugins {
+    id "com.android.application"
+}
+
+// Release signing: put keystore.properties next to this project's
+// settings.gradle (storeFile, storePassword, keyAlias, keyPassword).
+// Without it the release APK is signed with the debug key.
+def keystorePropsFile = rootProject.file("keystore.properties")
+def keystoreProps = new Properties()
+if (keystorePropsFile.exists()) {
+    keystorePropsFile.withInputStream { keystoreProps.load(it) }
+}
+
+android {
+    namespace "ir.doctoryari.clinic"
+    compileSdk 35
+    ndkVersion "27.2.12479018"
+
+    defaultConfig {
+        applicationId "ir.doctoryari.clinic"
+        minSdk 24
+        targetSdk 35
+        versionCode 1
+        versionName "1.0.0"
+        ndk {
+            // Phones: arm64-v8a (almost all since 2017) and armeabi-v7a (older).
+            // Add "x86_64" to run in an Android Studio emulator.
+            abiFilters "arm64-v8a", "armeabi-v7a"
+        }
+        externalNativeBuild {
+            cmake {
+                cppFlags "-std=c++17"
+                arguments "-DANDROID_STL=c++_shared"
+            }
+        }
+    }
+
+    signingConfigs {
+        release {
+            if (keystoreProps["storeFile"]) {
+                storeFile rootProject.file(keystoreProps["storeFile"])
+                storePassword keystoreProps["storePassword"]
+                keyAlias keystoreProps["keyAlias"]
+                keyPassword keystoreProps["keyPassword"]
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig keystoreProps["storeFile"] ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    externalNativeBuild {
+        cmake {
+            path "src/main/cpp/CMakeLists.txt"
+            version "3.22.1"
+        }
+    }
+
+    sourceSets {
+        main {
+            // libnode.so for each ABI, from nodejs-mobile (scripts/fetch-nodejs-mobile.mjs)
+            jniLibs.srcDirs = ["libnode/bin/"]
+        }
+    }
+
+    packaging {
+        jniLibs {
+            // Compress libnode.so inside the APK (about 60 MB each uncompressed).
+            useLegacyPackaging true
+        }
+    }
+
+    androidResources {
+        // Keep the web assets and the SQLite WebAssembly module as they are.
+        ignoreAssetsPattern "!.svn:!.git:!.ds_store:!*.scc:!CVS:!thumbs.db:!picasa.ini:!*~"
+    }
+}

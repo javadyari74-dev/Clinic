@@ -1,0 +1,17 @@
+node_modules/
+.gradle/
+build/
+app/build/
+app/.cxx/
+local.properties
+# Built by scripts/assemble.mjs
+app/src/main/assets/nodejs-project/
+# Downloaded by scripts/fetch-nodejs-mobile.mjs (about 180 MB)
+app/libnode/
+app/src/main/jniLibs/
+# Signing key: keep it safe and private, never commit it
+*.jks
+*.keystore
+keystore.properties
+release/
+keystore/
