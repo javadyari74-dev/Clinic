@@ -1,5 +1,5 @@
 // Builds everything the Android app carries in its assets:
-//   app/src/main/assets/nodejs-project/
+//   app/src/standalone/assets/nodejs-project/
 //     main.mjs              Node entry (android/server/main.mjs)
 //     server/index.mjs      clinic API server, bundled with the sql.js client
 //     server/migrations/    database migrations
@@ -20,7 +20,7 @@ const androidDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".
 const repoRoot = path.resolve(androidDir, "..");
 const apiServerDir = path.join(repoRoot, "artifacts", "api-server");
 const webDist = path.join(repoRoot, "artifacts", "beauty-clinic", "dist", "public");
-const outDir = path.join(androidDir, "app", "src", "main", "assets", "nodejs-project");
+const outDir = path.join(androidDir, "app", "src", "standalone", "assets", "nodejs-project");
 const skipWeb = process.argv.includes("--skip-web");
 
 function run(cmd, env = {}) {
@@ -83,7 +83,7 @@ fs.copyFileSync(
 fs.copyFileSync(path.join(androidDir, "server", "main.mjs"), path.join(outDir, "main.mjs"));
 fs.cpSync(webDist, path.join(outDir, "public"), { recursive: true });
 // Downloads and printing inside the WebView go through the app (android-bridge.js).
-fs.copyFileSync(path.join(androidDir, "server", "android-bridge.js"), path.join(outDir, "public", "android-bridge.js"));
+fs.copyFileSync(path.join(androidDir, "server", "bridge-asset", "android-bridge.js"), path.join(outDir, "public", "android-bridge.js"));
 {
   const indexPath = path.join(outDir, "public", "index.html");
   const html = fs.readFileSync(indexPath, "utf8");

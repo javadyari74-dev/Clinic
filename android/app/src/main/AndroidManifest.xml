@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Melipayamak SMS panel; the clinic server itself only listens on 127.0.0.1 -->
+    <!-- Standalone: Melipayamak SMS panel (the clinic server only listens on 127.0.0.1). Online: the clinic server. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
     <application
@@ -28,7 +28,7 @@
 
         <provider
             android:name=".SharedFileProvider"
-            android:authorities="ir.doctoryari.clinic.files"
+            android:authorities="${applicationId}.files"
             android:exported="false"
             android:grantUriPermissions="true" />
     </application>

@@ -17,7 +17,8 @@ import java.io.FileNotFoundException;
  * cache/shared.
  */
 public class SharedFileProvider extends ContentProvider {
-    static final String AUTHORITY = "ir.doctoryari.clinic.files";
+    /** Matches android:authorities="${applicationId}.files" in the manifest. */
+    static final String AUTHORITY = BuildConfig.APPLICATION_ID + ".files";
 
     static Uri uriFor(String name) {
         return new Uri.Builder().scheme("content").authority(AUTHORITY).appendPath(name).build();

@@ -1,9 +1,11 @@
-// Loaded first by index.html inside the Android app (assemble.mjs adds the
-// <script> tag). A WebView cannot download blob: links or print by itself,
+// Loaded first by index.html inside the standalone Android app (assemble.mjs
+// adds the <script> tag); the online app injects it after each page load. A WebView cannot download blob: links or print by itself,
 // so hand those to the app through window.AndroidBridge.
 (function () {
   var bridge = window.AndroidBridge;
-  if (!bridge) return;
+  // The online app injects this after every page load: install only once.
+  if (!bridge || window.__clinicAndroidBridge) return;
+  window.__clinicAndroidBridge = true;
 
   // Keep the Blob behind each object URL: pages revoke the URL right after
   // clicking the link, before an asynchronous read could start.

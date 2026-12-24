@@ -1,0 +1,33 @@
+# Online multi-clinic server: the API and the web app in one image.
+# Build:  docker build -t clinic-online .
+# Run:    see deploy/README.md (docker compose with HTTPS)
+
+FROM node:22-bookworm-slim AS build
+WORKDIR /src
+RUN corepack enable && corepack prepare pnpm@10.28.0 --activate
+COPY . .
+RUN pnpm install --frozen-lockfile
+RUN BASE_PATH=/ PORT=5173 NODE_ENV=production pnpm --filter @workspace/beauty-clinic run build \
+ && pnpm --filter @workspace/api-server run build
+
+FROM node:22-bookworm-slim
+WORKDIR /app
+ENV NODE_ENV=production
+# The only package the server bundle loads from node_modules (native SQLite driver)
+RUN npm init -y >/dev/null \
+ && npm install --omit=dev --no-audit --no-fund @libsql/client@0.15.15 \
+ && npm cache clean --force
+COPY --from=build /src/artifacts/api-server/dist ./dist
+COPY --from=build /src/artifacts/beauty-clinic/dist/public ./public
+RUN mkdir -p /data && chown node:node /data
+ENV PORT=8080 \
+    MULTI_TENANT=1 \
+    PLATFORM_DATA_DIR=/data \
+    SERVE_STATIC_DIR=/app/public \
+    TRUST_PROXY=1
+VOLUME /data
+EXPOSE 8080
+USER node
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
+  CMD node -e "fetch('http://127.0.0.1:'+process.env.PORT+'/api/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+CMD ["node", "--enable-source-maps", "dist/index.mjs"]

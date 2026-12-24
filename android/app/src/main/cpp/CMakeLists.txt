@@ -5,6 +5,13 @@ project(clinicnode)
 # built as a shared library for Android. Fetched by scripts/fetch-nodejs-mobile.mjs.
 set(LIBNODE_DIR ${CMAKE_SOURCE_DIR}/../../../libnode)
 
+# The online app (flavor "online") opens the clinic server on the internet and
+# does not carry Node.js: build an empty library so libnode is not needed.
+if(CLINIC_ONLINE)
+    add_library(native-lib SHARED online-stub.cpp)
+    return()
+endif()
+
 add_library(native-lib SHARED native-lib.cpp)
 target_include_directories(native-lib PRIVATE ${LIBNODE_DIR}/include/node)
 

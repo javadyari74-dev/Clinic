@@ -11,6 +11,15 @@ if (keystorePropsFile.exists()) {
     keystorePropsFile.withInputStream { keystoreProps.load(it) }
 }
 
+// Online app (flavor "online"): the address of your server and the store
+// package name. Set them in gradle.properties or on the command line, e.g.
+//   gradle assembleOnlineRelease -PonlineServerUrl=https://app.example.ir
+def onlineServerUrl = (findProperty("onlineServerUrl") ?: "https://app.example.ir").toString().replaceAll('/+$', "")
+def onlineApplicationId = (findProperty("onlineApplicationId") ?: "ir.doctoryari.clinic.online").toString()
+if (!onlineServerUrl.startsWith("https://")) {
+    throw new GradleException("onlineServerUrl must start with https:// (got: ${onlineServerUrl})")
+}
+
 android {
     namespace "ir.doctoryari.clinic"
     compileSdk 35
@@ -31,6 +40,32 @@ android {
             cmake {
                 cppFlags "-std=c++17"
                 arguments "-DANDROID_STL=c++_shared"
+            }
+        }
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    // standalone: the whole clinic server and database inside the phone (no internet needed).
+    // online:     the app for Bazaar/Myket; opens the shared online server, no Node.js inside.
+    flavorDimensions "mode"
+    productFlavors {
+        standalone {
+            dimension "mode"
+            buildConfigField "boolean", "ONLINE", "false"
+            buildConfigField "String", "SERVER_URL", "\"\""
+        }
+        online {
+            dimension "mode"
+            applicationId onlineApplicationId
+            buildConfigField "boolean", "ONLINE", "true"
+            buildConfigField "String", "SERVER_URL", "\"${onlineServerUrl}\""
+            externalNativeBuild {
+                cmake {
+                    arguments "-DANDROID_STL=c++_shared", "-DCLINIC_ONLINE=ON"
+                }
             }
         }
     }
@@ -66,9 +101,13 @@ android {
     }
 
     sourceSets {
-        main {
+        standalone {
             // libnode.so for each ABI, from nodejs-mobile (scripts/fetch-nodejs-mobile.mjs)
             jniLibs.srcDirs = ["libnode/bin/"]
+        }
+        online {
+            // The file/print bridge, injected into the server's pages
+            assets.srcDirs = ["src/online/assets", "../server/bridge-asset"]
         }
     }
 

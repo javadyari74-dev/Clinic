@@ -10,4 +10,7 @@
     <string name="share_file">ارسال یا ذخیرهٔ فایل</string>
     <string name="no_app">برنامه‌ای برای این کار پیدا نشد</string>
     <string name="print_job">رسید مطب دکتر یاری</string>
+    <string name="download_folder" translatable="false">DoctorYariClinic</string>
+    <string name="offline_title">اتصال به اینترنت برقرار نیست</string>
+    <string name="offline_text">برای استفاده از برنامه، اینترنت گوشی را روشن کنید و دوباره تلاش کنید.</string>
 </resources>

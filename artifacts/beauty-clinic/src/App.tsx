@@ -14,7 +14,7 @@ import { Layout, navItems, canAccessNavItem } from "@/components/layout";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { AuthProvider, useAuth, type Permission } from "@/hooks/use-auth";
 import { pageLoaders, prefetchCommonRoutes } from "@/lib/page-loaders";
-import { PERMISSION_FEATURE, useFeatureLock } from "@/hooks/use-platform";
+import { PERMISSION_FEATURE, useFeatureLock, useClinicName, usePlatformInfo } from "@/hooks/use-platform";
 import { LockedFeature } from "@/components/locked-feature";
 
 const NotFound = lazy(pageLoaders.notFound);
@@ -128,9 +128,21 @@ function Protected({
   );
 }
 
+// عنوان زبانهٔ مرورگر: نسخهٔ آنلاین نام همان مطب (یا نام برنامه پیش از ورود)
+function useDocumentTitle() {
+  const info = usePlatformInfo();
+  const clinicName = useClinicName();
+  useEffect(() => {
+    if (!info.data?.multiTenant) return;
+    const title = clinicName || info.data.appName;
+    if (title) document.title = title;
+  }, [info.data, clinicName]);
+}
+
 function Router() {
   const { user } = useAuth();
   const [location] = useLocation();
+  useDocumentTitle();
 
   useEffect(() => {
     if (user) {

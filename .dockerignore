@@ -1,0 +1,16 @@
+.git
+**/node_modules
+**/dist
+**/.vite
+android
+desktop
+attached_assets
+backups
+platform-data
+*.db
+*.db-*
+*.zip
+*.apk
+*.jks
+.env
+deploy/.env

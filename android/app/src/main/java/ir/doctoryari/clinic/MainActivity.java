@@ -28,6 +28,7 @@ import android.view.WindowInsets;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -74,7 +75,8 @@ public class MainActivity extends Activity {
         root.addView(splash, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(root);
 
-        bootServer();
+        if (BuildConfig.ONLINE) webView.loadUrl(BuildConfig.SERVER_URL + "/");
+        else bootServer();
     }
 
     // Android 15 draws apps edge to edge; keep the page clear of the status
@@ -173,6 +175,71 @@ public class MainActivity extends Activity {
         splash.setVisibility(View.VISIBLE);
     }
 
+    // ── Online app ────────────────────────────────────────────────────────────
+    private boolean offline;
+    private String bridgeJs;
+
+    private String bridgeScript() {
+        if (bridgeJs == null) {
+            try (java.io.InputStream in = getAssets().open("android-bridge.js")) {
+                java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+                bridgeJs = out.toString("UTF-8");
+            } catch (IOException e) {
+                bridgeJs = "";
+            }
+        }
+        return bridgeJs;
+    }
+
+    /** No connection to the server: a clear message and a retry button instead of the WebView error page. */
+    private void showOffline() {
+        offline = true;
+        webView.setVisibility(View.INVISIBLE);
+        splash.removeAllViews();
+        splash.setGravity(Gravity.CENTER);
+
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(R.mipmap.ic_launcher);
+        splash.addView(icon, new LinearLayout.LayoutParams(dp(80), dp(80)));
+
+        TextView title = new TextView(this);
+        title.setText(R.string.offline_title);
+        title.setTextSize(19);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTextColor(BRAND);
+        title.setGravity(Gravity.CENTER);
+        title.setPadding(0, dp(18), 0, dp(8));
+        splash.addView(title);
+
+        TextView text = new TextView(this);
+        text.setText(R.string.offline_text);
+        text.setTextColor(0xFF6B7280);
+        text.setGravity(Gravity.CENTER);
+        text.setPadding(0, 0, 0, dp(18));
+        splash.addView(text);
+
+        Button retry = new Button(this);
+        retry.setText(R.string.retry);
+        retry.setOnClickListener(v -> {
+            offline = false;
+            splash.removeAllViews();
+            splash.addView(buildSplashContent());
+            String url = webView.getUrl();
+            if (url == null || url.startsWith("data:") || url.startsWith("about:")) webView.loadUrl(BuildConfig.SERVER_URL + "/");
+            else webView.reload();
+        });
+        splash.addView(retry);
+        splash.setVisibility(View.VISIBLE);
+    }
+
+    private View buildSplashContent() {
+        ProgressBar progress = new ProgressBar(this);
+        progress.setIndeterminate(true);
+        return progress;
+    }
+
     // Node can only start once per process, so "retry" restarts the process.
     private void restartApp() {
         Intent intent = getPackageManager().getLaunchIntentForPackage(getPackageName());
@@ -212,10 +279,21 @@ public class MainActivity extends Activity {
 
             @Override
             public void onPageFinished(WebView view, String url) {
-                if (splash.getVisibility() == View.VISIBLE && NodeRunner.state() == NodeRunner.State.RUNNING) {
+                if (BuildConfig.ONLINE) {
+                    if (offline) return;
+                    // The page comes from the server, so the file/print bridge is added here.
+                    view.evaluateJavascript(bridgeScript(), null);
+                }
+                if (splash.getVisibility() == View.VISIBLE
+                        && (BuildConfig.ONLINE || NodeRunner.state() == NodeRunner.State.RUNNING)) {
                     webView.setVisibility(View.VISIBLE);
                     splash.setVisibility(View.GONE);
                 }
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (BuildConfig.ONLINE && request.isForMainFrame()) showOffline();
             }
         });
 
@@ -257,7 +335,13 @@ public class MainActivity extends Activity {
     /** Pages of the clinic stay in the app; phone numbers, SMS and web links open outside. */
     private boolean openOutside(Uri uri) {
         String scheme = uri.getScheme() == null ? "" : uri.getScheme();
-        if (("http".equals(scheme)) && "127.0.0.1".equals(uri.getHost()) && uri.getPort() == NodeRunner.port()) {
+        if (BuildConfig.ONLINE) {
+            Uri server = Uri.parse(BuildConfig.SERVER_URL);
+            if (scheme.equals(server.getScheme()) && server.getHost() != null && server.getHost().equals(uri.getHost())
+                    && uri.getPort() == server.getPort()) {
+                return false;
+            }
+        } else if (("http".equals(scheme)) && "127.0.0.1".equals(uri.getHost()) && uri.getPort() == NodeRunner.port()) {
             return false;
         }
         Intent intent;
@@ -299,7 +383,7 @@ public class MainActivity extends Activity {
         if (webView != null && webView.getVisibility() == View.VISIBLE && webView.canGoBack()) {
             webView.goBack();
         } else {
-            // Keep the server running in the background instead of closing.
+            // Standalone: keep the server running in the background instead of closing.
             moveTaskToBack(true);
         }
     }
@@ -344,14 +428,14 @@ public class MainActivity extends Activity {
                     ContentValues values = new ContentValues();
                     values.put(MediaStore.Downloads.DISPLAY_NAME, safe);
                     values.put(MediaStore.Downloads.MIME_TYPE, mime);
-                    values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/DoctorYariClinic");
+                    values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/" + getString(R.string.download_folder));
                     Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
                     if (uri == null) throw new IOException("MediaStore insert failed");
                     try (OutputStream out = getContentResolver().openOutputStream(uri)) {
                         if (out == null) throw new IOException("no output stream");
                         out.write(bytes);
                     }
-                    toast(getString(R.string.saved_to_downloads, "DoctorYariClinic/" + safe));
+                    toast(getString(R.string.saved_to_downloads, getString(R.string.download_folder) + "/" + safe));
                 } else {
                     File dir = new File(getCacheDir(), "shared");
                     if (!dir.isDirectory()) dir.mkdirs();

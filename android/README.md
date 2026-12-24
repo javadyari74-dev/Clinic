@@ -49,9 +49,21 @@ node android/scripts/fetch-nodejs-mobile.mjs   # یک بار: Node.js اندرو
 node android/scripts/assemble.mjs              # ساخت UI و سرور و کپی در assets
 
 cd android
-./gradlew assembleRelease                      # ویندوز: gradlew.bat assembleRelease
-# خروجی: android/app/build/outputs/apk/release/app-release.apk
+./gradlew assembleStandaloneRelease            # ویندوز: gradlew.bat assembleStandaloneRelease
+# خروجی: android/app/build/outputs/apk/standalone/release/app-standalone-release.apk
 ```
+
+### دو نسخهٔ اندروید
+
+| نسخه | دستور ساخت | چه می‌کند |
+|---|---|---|
+| `standalone` (مستقل) | `assembleStandaloneRelease` | سرور و پایگاه داده داخل خود گوشی؛ بدون اینترنت کار می‌کند (حدود ۳۳ مگابایت) |
+| `online` (برای بازار و مایکت) | `assembleOnlineRelease -PonlineServerUrl=https://دامنهٔ-شما` | فقط سرور آنلاین شما را باز می‌کند؛ بدون Node.js (کمتر از ۱ مگابایت) |
+
+نسخهٔ آنلاین فقط با `https` کار می‌کند. نام بستهٔ آن پیش‌فرض `ir.doctoryari.clinic.online` است و با
+`-PonlineApplicationId=...` عوض می‌شود (بعد از انتشار در فروشگاه دیگر عوضش نکنید). نام برنامه در
+`app/src/online/res/values/strings.xml` است. برای نسخهٔ آنلاین دو دستور `node android/scripts/...`
+لازم نیست.
 
 یا پوشهٔ `android/` را در Android Studio باز کنید و Build ← Build APK را بزنید
 (قبلش دو دستور `node android/scripts/...` بالا را اجرا کنید).
@@ -72,7 +84,7 @@ keyPassword=...
 ## نسخهٔ جدید
 
 در `app/build.gradle` مقدار `versionCode` را یکی زیاد و `versionName` را عوض کنید، دوباره
-`assemble.mjs` و `assembleRelease` را اجرا کنید. هنگام اجرا، برنامه فایل‌های سرور را خودش به‌روز
+`assemble.mjs` و `assembleStandaloneRelease` را اجرا کنید. هنگام اجرا، برنامه فایل‌های سرور را خودش به‌روز
 می‌کند و `clinic.db` دست نمی‌خورد (مایگریشن‌ها مثل نسخهٔ ویندوز خودکار اجرا می‌شوند و قبلش یک
 نسخهٔ پشتیبان از پایگاه داده کنارش ذخیره می‌شود).
 
@@ -90,7 +102,7 @@ artifacts/api-server/node_modules/.bin/vitest run --config android/vitest.sqljs.
 android/
   server/sqljs-libsql-client.mjs   جایگزین @libsql/client روی sql.js (برای سرور داخل گوشی)
   server/main.mjs                  نقطهٔ شروع Node در گوشی (مسیرها، رمز JWT، پشتیبان خودکار)
-  server/android-bridge.js         دانلود فایل و چاپ از داخل WebView
+  server/bridge-asset/android-bridge.js دانلود فایل و چاپ از داخل WebView
   scripts/assemble.mjs             ساخت UI و سرور برای assets
   scripts/fetch-nodejs-mobile.mjs  دریافت Node.js اندروید
   app/src/main/java/...            MainActivity (WebView)، NodeRunner، SharedFileProvider
