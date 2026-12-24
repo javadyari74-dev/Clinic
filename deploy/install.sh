@@ -13,7 +13,9 @@ COMPOSE=(docker compose -f "$DIR/deploy/docker-compose.yml" --env-file "$ENV_FIL
 
 say()  { printf '\n\033[1;35m== %s\033[0m\n' "$*"; }
 fail() { printf '\n\033[1;31mخطا: %s\033[0m\n' "$*" >&2; exit 1; }
-ask()  { local reply; read -r -p "$1" reply </dev/tty; printf '%s' "$reply"; }
+# Drops anything typed or pasted ahead of time, so it can't answer the next question.
+flush_input() { local junk; while read -r -t 0.2 junk </dev/tty; do :; done 2>/dev/null || true; }
+ask()  { local reply; flush_input; read -r -p "$1" reply </dev/tty; printf '%s' "$reply"; }
 
 [ "$(id -u)" -eq 0 ] || fail "با sudo یا کاربر root اجرا کنید: sudo bash deploy/install.sh"
 
@@ -72,16 +74,33 @@ if [ ! -f "$ENV_FILE" ]; then
   say "تنظیمات اولیه"
   echo "دامنه‌ای که به IP این سرور اشاره می‌کند (مثلاً app.example.ir)."
   echo "اگر هنوز دامنه ندارید خالی بگذارید: برنامه موقتاً با http://IP-سرور باز می‌شود."
-  DOMAIN="${DOMAIN:-$(ask "دامنه: ")}"
-  ADMIN_USER="${ADMIN_USER:-$(ask "نام کاربری مدیر سامانه (انگلیسی): ")}"
+  while :; do
+    DOMAIN="${DOMAIN-$(ask "دامنه (بدون دامنه: فقط Enter): ")}"
+    DOMAIN="${DOMAIN#http://}"; DOMAIN="${DOMAIN#https://}"; DOMAIN="${DOMAIN%%/*}"
+    DOMAIN="$(printf '%s' "$DOMAIN" | tr 'A-Z' 'a-z' | tr -d '[:space:]')"
+    if [ -z "$DOMAIN" ] || printf '%s' "$DOMAIN" | grep -Eq '^([a-z0-9-]+\.)+[a-z]{2,}$'; then
+      case "$DOMAIN" in *arvancloud.ir|*iranserver.com|focker.ir|*runflare.com|*liara.ir)
+        echo "این آدرس میرور است، نه دامنهٔ شما."; unset DOMAIN; continue ;;
+      esac
+      break
+    fi
+    echo "دامنه درست نیست (مثال: app.example.ir)"; unset DOMAIN
+  done
+  while :; do
+    ADMIN_USER="${ADMIN_USER:-$(ask "نام کاربری مدیر سامانه (انگلیسی، مثلاً admin): ")}"
+    ADMIN_USER="$(printf '%s' "$ADMIN_USER" | tr 'A-Z' 'a-z' | tr -d '[:space:]')"
+    printf '%s' "$ADMIN_USER" | grep -Eq '^[a-z0-9_.-]{3,40}$' && break
+    echo "نام کاربری: ۳ تا ۴۰ حرف انگلیسی یا عدد"; ADMIN_USER=""
+  done
   if [ -z "${ADMIN_PASSWORD:-}" ]; then
+    echo "(موقع تایپ رمز چیزی نشان داده نمی‌شود؛ عادی است)"
     while :; do
+      flush_input
       read -r -s -p "رمز مدیر سامانه (دست‌کم ۱۰ حرف): " ADMIN_PASSWORD </dev/tty; echo
       [ "${#ADMIN_PASSWORD}" -ge 10 ] && break
       echo "رمز کوتاه است."
     done
   fi
-  [ -n "$ADMIN_USER" ] || fail "نام کاربری خالی است"
   umask 077
   cat > "$ENV_FILE" <<EOF
 DOMAIN=${DOMAIN:-:80}
