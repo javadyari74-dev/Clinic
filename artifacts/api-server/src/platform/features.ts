@@ -1,6 +1,6 @@
 // Which API paths belong to which plan feature (online mode). A request for a
 // feature the clinic's plan doesn't include gets 402 with
-// { error: "subscription_required", feature }, which the app turns into an
+// { code: "subscription_required", feature, error: <Persian message> }, which the app turns into an
 // "upgrade" screen.
 //
 // Rules are matched in order, first match wins (same pattern syntax as the
@@ -68,17 +68,14 @@ export const featureGate: RequestHandler = (req, res, next) => {
     }
     const eff = await effectivePlan(tenant);
     if (!eff.features.has(feature)) {
-      res.status(402).json({ error: "subscription_required", feature, message: LOCKED_MESSAGE });
+      res.status(402).json({ code: "subscription_required", feature, error: LOCKED_MESSAGE, message: LOCKED_MESSAGE });
       return;
     }
     if (feature === "multi_user") {
       const users = await db.select({ id: usersTable.id }).from(usersTable).where(eq(usersTable.isActive, true)).all();
       if (users.length >= eff.plan.maxUsers) {
-        res.status(402).json({
-          error: "subscription_required",
-          feature,
-          message: `حداکثر تعداد کاربر در اشتراک فعلی ${eff.plan.maxUsers} نفر است`,
-        });
+        const message = `حداکثر تعداد کاربر در اشتراک فعلی ${eff.plan.maxUsers} نفر است`;
+        res.status(402).json({ code: "subscription_required", feature, error: message, message });
         return;
       }
     }

@@ -184,7 +184,7 @@ export function OwnerReportTab() {
             )}
           </div>
 
-          {patternMode && (
+          {patternMode && !(smsSettings as { centralPanel?: boolean } | undefined)?.centralPanel && (
             <div className="grid gap-3 rounded-md border bg-muted/40 p-3 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label htmlFor="owner-report-payment-bodyid">کد پترن «بعد از هر پرداخت»</Label>

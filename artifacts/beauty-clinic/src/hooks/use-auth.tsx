@@ -17,7 +17,10 @@ interface AuthContextValue {
   user: AuthUser | null;
   token: string | null;
   isLoading: boolean;
-  login: (username: string, password: string) => Promise<void>;
+  /** clinicCode: online version only (staff login) */
+  login: (username: string, password: string, clinicCode?: string) => Promise<void>;
+  /** Online version: a token from the SMS-code login / sign-up */
+  loginWithToken: (token: string) => void;
   logout: () => void;
   hasPermission: (p: Permission) => boolean;
 }
@@ -61,13 +64,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [token]);
 
-  const login = useCallback(async (username: string, password: string) => {
+  const login = useCallback(async (username: string, password: string, clinicCode?: string) => {
     setIsLoading(true);
     try {
       const res = await fetch(`${import.meta.env.BASE_URL.replace(/\/$/, "")}/api/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify(clinicCode ? { username, password, clinicCode } : { username, password }),
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
@@ -80,6 +83,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } finally {
       setIsLoading(false);
     }
+  }, []);
+
+  const loginWithToken = useCallback((newToken: string) => {
+    localStorage.setItem(TOKEN_KEY, newToken);
+    setToken(newToken);
+    setUser(parseToken(newToken));
   }, []);
 
   const logout = useCallback(() => {
@@ -96,7 +105,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [user]);
 
   return (
-    <AuthContext.Provider value={{ user, token, isLoading, login, logout, hasPermission }}>
+    <AuthContext.Provider value={{ user, token, isLoading, login, loginWithToken, logout, hasPermission }}>
       {children}
     </AuthContext.Provider>
   );

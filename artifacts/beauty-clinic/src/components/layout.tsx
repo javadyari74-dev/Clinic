@@ -28,6 +28,8 @@ import {
   ChevronDown,
   Sparkles,
   History,
+  Lock,
+  Crown,
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { customFetch } from "@workspace/api-client-react";
@@ -39,6 +41,7 @@ import { useState, useEffect } from "react";
 import { GlobalSearch } from "./global-search";
 import { useAuth, type Permission, type AuthUser } from "@/hooks/use-auth";
 import { prefetchRoute } from "@/lib/page-loaders";
+import { PERMISSION_FEATURE, useClinicName, useFeatureLock, useIsOnline } from "@/hooks/use-platform";
 
 export type NavGroup = "daily" | "finance" | "services" | "clients" | "admin";
 
@@ -50,6 +53,8 @@ export interface NavItem {
   group: NavGroup;
   permission?: Permission;
   adminOnly?: boolean;
+  /** Only in the online (multi-clinic) version */
+  onlineOnly?: boolean;
 }
 
 // ترتیب بخش‌های منو؛ کاربر می‌تواند هر بخش را باز/بسته کند (در همین مرورگر به خاطر سپرده می‌شود)
@@ -91,6 +96,7 @@ export const navItems: NavItem[] = [
   { href: "/staff", label: "کارمندان", icon: UserCircle, group: "admin", permission: "staff" },
   { href: "/backup", label: "پشتیبان‌گیری", icon: Database, group: "admin", permission: "backup" },
   { href: "/users", label: "مدیریت کاربران", icon: UserCog, group: "admin", adminOnly: true },
+  { href: "/subscription", label: "اشتراک و حساب مطب", icon: Crown, group: "admin", adminOnly: true, onlineOnly: true },
   { href: "/client-errors", label: "گزارش‌های خطا", icon: Bug, group: "admin", adminOnly: true },
   { href: "/activity-log", label: "تاریخچهٔ تغییرات", icon: History, group: "admin", adminOnly: true },
 ];
@@ -158,8 +164,11 @@ export function Layout({ children }: { children: ReactNode }) {
     setIsMobileOpen(false);
   }, [location]);
 
+  const online = useIsOnline();
+  const clinicName = useClinicName();
+  const isLocked = useFeatureLock();
   const visibleItems = navItems.filter(item =>
-    canAccessNavItem(item, user?.role, hasPermission),
+    (online || !item.onlineOnly) && canAccessNavItem(item, user?.role, hasPermission),
   );
   const dailyItems = visibleItems.filter((i) => i.group === "daily");
 
@@ -175,6 +184,7 @@ export function Layout({ children }: { children: ReactNode }) {
   const renderItem = (item: NavItem) => {
     const Icon = item.icon;
     const isActive = isActivePath(location, item.href);
+    const locked = isLocked(item.permission ? PERMISSION_FEATURE[item.permission] : undefined);
     return (
       <Link
         key={item.href}
@@ -192,7 +202,8 @@ export function Layout({ children }: { children: ReactNode }) {
           )}
         >
           <Icon className={cn("h-5 w-5", isActive && "text-sidebar-primary")} />
-          <span className="text-sm">{item.label}</span>
+          <span className="text-sm flex-1">{item.label}</span>
+          {locked && <Lock className="h-3.5 w-3.5 opacity-60" aria-label="در اشتراک فعلی نیست" />}
         </div>
       </Link>
     );
@@ -205,7 +216,7 @@ export function Layout({ children }: { children: ReactNode }) {
           <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-sidebar-primary shadow-[0_6px_16px_-6px_rgba(0,0,0,0.4)]">
             <Sparkles className="h-4 w-4" />
           </span>
-          مطب زیبایی دکتر یاری
+          <span className="truncate">{clinicName}</span>
         </h1>
       </div>
       <nav className="flex-1 overflow-y-auto py-2 px-3 space-y-1">

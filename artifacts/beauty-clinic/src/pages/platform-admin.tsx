@@ -1,0 +1,744 @@
+// پنل مدیر سامانه (نسخهٔ آنلاین): مطب‌ها، اشتراک‌ها، پلن‌ها و پنل پیامک مرکزی.
+// ورود آن از کاربران مطب‌ها جداست و توکنش جدا نگه داشته می‌شود.
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
+import { Switch } from "@/components/ui/switch";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Textarea } from "@/components/ui/textarea";
+import { Spinner } from "@/components/ui/spinner";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useToast } from "@/hooks/use-toast";
+import { fetchJson, FEATURE_LABELS } from "@/hooks/use-platform";
+import { formatShamsiDate, toPersianDigits } from "@/lib/format";
+import { cn } from "@/lib/utils";
+import { Building2, ChevronLeft, ChevronRight, Crown, LogOut, MessageSquare, Search, Settings, ShieldCheck } from "lucide-react";
+
+const TOKEN_KEY = "platform_admin_token";
+
+interface Tenant {
+  id: number;
+  code: string;
+  name: string;
+  ownerPhone: string;
+  status: "active" | "suspended";
+  planKey: string | null;
+  planExpiresAt: number | null;
+  effectivePlan: string;
+  effectivePlanName: string;
+  paid: boolean;
+  notes: string | null;
+  createdAt: number;
+  lastSeenAt: number | null;
+  smsUsedThisMonth: number;
+}
+
+interface TenantDetail extends Tenant {
+  patients: number;
+  appointments: number;
+  events: { id: number; plan_key: string | null; expires_at: number | null; source: string; note: string | null; created_at: number }[];
+}
+
+interface Plan {
+  key: string;
+  name: string;
+  description: string;
+  features: string[];
+  smsMonthlyQuota: number;
+  maxUsers: number;
+  priceToman: number;
+  durationDays: number;
+  isFree: boolean;
+  bazaarSku: string | null;
+  myketSku: string | null;
+  sortOrder: number;
+  active: boolean;
+}
+
+interface FeatureDef { key: string; label: string; core: boolean }
+
+interface PlatformSettings {
+  appName: string;
+  supportPhone: string;
+  smsUsername: string;
+  smsHasPassword: boolean;
+  smsFrom: string;
+  smsSendMode: "normal" | "pattern";
+  patterns: Record<string, string>;
+}
+
+const PATTERN_LABELS: Record<string, string> = {
+  otp: "کد ورود/ثبت‌نام — {0} کد",
+  appointment: "تأیید نوبت",
+  payment: "رسید پرداخت",
+  paymentLoyalty: "پرداخت با اعتبار باشگاه",
+  commission: "پورسانت معرف",
+  birthday: "تبریک تولد",
+  survey: "نظرسنجی",
+  recipientWelcome: "خوش‌آمد معرف",
+  appointmentReminder: "یادآوری نوبت",
+  followupReminder: "یادآوری برگشت",
+  loyaltyWelcome: "باشگاه: خوش‌آمد",
+  loyaltyTierUp: "باشگاه: ارتقای سطح",
+  loyaltyExpiry: "باشگاه: هشدار انقضا",
+  loyaltyReferral: "باشگاه: معرفی دوست",
+  loyaltyNotify: "باشگاه: پیام دستی",
+  loyaltyBalance: "باشگاه: موجودی",
+  ownerReport: "گزارش روزانهٔ مدیر",
+  ownerPayment: "گزارش هر پرداخت",
+};
+
+const fa = (n: number | string) => toPersianDigits(typeof n === "number" ? n.toLocaleString("en-US") : n);
+
+function useAdminApi() {
+  const [token, setToken] = useState<string | null>(() => localStorage.getItem(TOKEN_KEY));
+  const call = async <T,>(path: string, init?: RequestInit): Promise<T> => {
+    try {
+      return await fetchJson<T>(`/api/platform-admin${path}`, { ...init, token });
+    } catch (err) {
+      if ((err as { status?: number }).status === 401) {
+        localStorage.removeItem(TOKEN_KEY);
+        setToken(null);
+      }
+      throw err;
+    }
+  };
+  const login = (t: string) => {
+    localStorage.setItem(TOKEN_KEY, t);
+    setToken(t);
+  };
+  const logout = () => {
+    localStorage.removeItem(TOKEN_KEY);
+    setToken(null);
+  };
+  return { token, call, login, logout };
+}
+
+type Api = ReturnType<typeof useAdminApi>;
+
+function AdminLogin({ onLogin }: { onLogin: (token: string) => void }) {
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await fetchJson<{ token: string }>("/api/platform-admin/login", {
+        method: "POST",
+        body: JSON.stringify({ username, password }),
+      });
+      onLogin(r.token);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "ورود ناموفق بود");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-muted/40 p-4" dir="rtl">
+      <Card className="w-full max-w-sm">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-lg">
+            <ShieldCheck className="h-5 w-5 text-primary" /> مدیریت سامانه
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={submit} className="space-y-3">
+            <div className="space-y-1">
+              <Label htmlFor="pa-user">نام کاربری</Label>
+              <Input id="pa-user" value={username} onChange={(e) => setUsername(e.target.value)} required autoFocus dir="ltr" />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="pa-pass">رمز عبور</Label>
+              <Input id="pa-pass" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required dir="ltr" />
+            </div>
+            {error && <div className="text-sm text-destructive">{error}</div>}
+            <Button type="submit" className="w-full" disabled={busy}>
+              {busy ? "در حال ورود..." : "ورود"}
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+// ── Clinics ────────────────────────────────────────────────────────────────
+
+const PAGE_SIZE = 8;
+
+function Stat({ label, value }: { label: string; value: number | undefined }) {
+  return (
+    <div className="rounded-xl border bg-card px-4 py-2">
+      <div className="text-xs text-muted-foreground">{label}</div>
+      <div className="text-xl font-bold">{value === undefined ? "—" : fa(value)}</div>
+    </div>
+  );
+}
+
+function TenantsTab({ api }: { api: Api }) {
+  const [q, setQ] = useState("");
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(0);
+  const [openId, setOpenId] = useState<number | null>(null);
+  useEffect(() => {
+    const t = setTimeout(() => { setSearch(q.trim()); setPage(0); }, 300);
+    return () => clearTimeout(t);
+  }, [q]);
+  const stats = useQuery({
+    queryKey: ["pa", "stats"],
+    queryFn: () => api.call<{ clinics: number; paidClinics: number; newThisWeek: number; activeThisWeek: number }>("/stats"),
+  });
+  const tenants = useQuery({
+    queryKey: ["pa", "tenants", search],
+    queryFn: () => api.call<Tenant[]>(`/tenants${search ? `?q=${encodeURIComponent(search)}` : ""}`),
+  });
+  const rows = tenants.data ?? [];
+  const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  const shown = rows.slice(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE);
+
+  return (
+    <div className="flex h-full flex-col gap-3">
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+        <Stat label="کل مطب‌ها" value={stats.data?.clinics} />
+        <Stat label="مشترک فعال" value={stats.data?.paidClinics} />
+        <Stat label="ثبت‌نام این هفته" value={stats.data?.newThisWeek} />
+        <Stat label="فعال در این هفته" value={stats.data?.activeThisWeek} />
+      </div>
+      <div className="relative">
+        <Search className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="جستجو: نام مطب، موبایل یا کد" className="pr-9" />
+      </div>
+      <div className="min-h-0 flex-1 overflow-hidden rounded-xl border">
+        <table className="w-full text-sm">
+          <thead className="bg-muted/60 text-xs text-muted-foreground">
+            <tr>
+              <th className="p-2 text-right">مطب</th>
+              <th className="p-2 text-right">کد</th>
+              <th className="hidden p-2 text-right sm:table-cell">موبایل مدیر</th>
+              <th className="p-2 text-right">اشتراک</th>
+              <th className="hidden p-2 text-right md:table-cell">پیامک این ماه</th>
+              <th className="hidden p-2 text-right md:table-cell">آخرین استفاده</th>
+            </tr>
+          </thead>
+          <tbody>
+            {tenants.isLoading && (
+              <tr><td colSpan={6} className="p-6 text-center"><Spinner className="mx-auto size-6" /></td></tr>
+            )}
+            {!tenants.isLoading && shown.length === 0 && (
+              <tr><td colSpan={6} className="p-6 text-center text-muted-foreground">مطبی پیدا نشد</td></tr>
+            )}
+            {shown.map((t) => (
+              <tr key={t.id} className="cursor-pointer border-t hover:bg-muted/40" onClick={() => setOpenId(t.id)}>
+                <td className="max-w-[10rem] truncate p-2 font-medium">
+                  {t.name}
+                  {t.status === "suspended" && <Badge variant="destructive" className="mr-1">غیرفعال</Badge>}
+                </td>
+                <td className="p-2 font-mono" dir="ltr">{t.code}</td>
+                <td className="hidden p-2 sm:table-cell" dir="ltr">{t.ownerPhone}</td>
+                <td className="p-2">
+                  <Badge variant={t.paid ? "default" : "secondary"}>{t.effectivePlanName}</Badge>
+                  {t.paid && t.planExpiresAt && (
+                    <span className="mr-1 text-xs text-muted-foreground">تا {formatShamsiDate(t.planExpiresAt)}</span>
+                  )}
+                </td>
+                <td className="hidden p-2 md:table-cell">{fa(t.smsUsedThisMonth)}</td>
+                <td className="hidden p-2 text-xs md:table-cell">{t.lastSeenAt ? formatShamsiDate(t.lastSeenAt, true) : "—"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="flex items-center justify-between text-sm">
+        <span className="text-muted-foreground">{fa(rows.length)} مطب</span>
+        <div className="flex items-center gap-1">
+          <Button variant="outline" size="icon" className="h-8 w-8" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>
+            <ChevronRight className="h-4 w-4" />
+          </Button>
+          <span className="px-2">{fa(page + 1)} / {fa(pages)}</span>
+          <Button variant="outline" size="icon" className="h-8 w-8" disabled={page >= pages - 1} onClick={() => setPage((p) => p + 1)}>
+            <ChevronLeft className="h-4 w-4" />
+          </Button>
+        </div>
+      </div>
+      <TenantDialog api={api} id={openId} onClose={() => setOpenId(null)} />
+    </div>
+  );
+}
+
+function TenantDialog({ api, id, onClose }: { api: Api; id: number | null; onClose: () => void }) {
+  const { toast } = useToast();
+  const qc = useQueryClient();
+  const detail = useQuery({
+    queryKey: ["pa", "tenant", id],
+    queryFn: () => api.call<TenantDetail>(`/tenants/${id}`),
+    enabled: id !== null,
+  });
+  const plans = useQuery({ queryKey: ["pa", "plans"], queryFn: () => api.call<{ plans: Plan[] }>("/plans") });
+  const [planKey, setPlanKey] = useState("");
+  const [days, setDays] = useState("30");
+  const [note, setNote] = useState("");
+  const [notes, setNotes] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const t = detail.data;
+  useEffect(() => {
+    setPlanKey("");
+    setNote("");
+    setNotes(null);
+  }, [id]);
+  useEffect(() => {
+    const p = plans.data?.plans.find((x) => x.key === planKey);
+    if (p && p.durationDays) setDays(String(p.durationDays));
+  }, [planKey, plans.data]);
+
+  async function save(body: Record<string, unknown>, message: string) {
+    setBusy(true);
+    try {
+      await api.call(`/tenants/${id}`, { method: "PUT", body: JSON.stringify(body) });
+      await qc.invalidateQueries({ queryKey: ["pa"] });
+      toast({ title: message });
+    } catch (err) {
+      toast({ title: "ذخیره نشد", description: err instanceof Error ? err.message : undefined, variant: "destructive" });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const paidPlans = (plans.data?.plans ?? []).filter((p) => !p.isFree);
+  return (
+    <Dialog open={id !== null} onOpenChange={(o) => { if (!o) onClose(); }}>
+      <DialogContent className="max-h-[92vh] max-w-lg overflow-hidden" dir="rtl">
+        <DialogHeader>
+          <DialogTitle>{t?.name ?? "..."}</DialogTitle>
+        </DialogHeader>
+        {!t ? (
+          <Spinner className="mx-auto size-6" />
+        ) : (
+          <div className="space-y-3 text-sm">
+            <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-muted-foreground">
+              <span>کد مطب: <b className="font-mono text-foreground">{t.code}</b></span>
+              <span>موبایل: <b className="text-foreground" dir="ltr">{t.ownerPhone}</b></span>
+              <span>ثبت‌نام: {formatShamsiDate(t.createdAt)}</span>
+              <span>مراجعین: {fa(t.patients)} — نوبت‌ها: {fa(t.appointments)}</span>
+              <span>
+                اشتراک: <b className="text-foreground">{t.effectivePlanName}</b>
+                {t.paid && t.planExpiresAt ? ` تا ${formatShamsiDate(t.planExpiresAt)}` : ""}
+              </span>
+              <span>پیامک این ماه: {fa(t.smsUsedThisMonth)}</span>
+            </div>
+
+            <div className="rounded-lg border p-3 space-y-2">
+              <div className="font-medium">دادن یا تمدید اشتراک</div>
+              <div className="flex gap-2">
+                <Select value={planKey} onValueChange={setPlanKey}>
+                  <SelectTrigger className="flex-1"><SelectValue placeholder="انتخاب پلن" /></SelectTrigger>
+                  <SelectContent>
+                    {paidPlans.map((p) => <SelectItem key={p.key} value={p.key}>{p.name}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+                <Input value={days} onChange={(e) => setDays(e.target.value.replace(/\D/g, ""))} className="w-20" dir="ltr" aria-label="روز" />
+                <span className="self-center text-xs text-muted-foreground">روز</span>
+              </div>
+              <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="یادداشت (مثلاً شمارهٔ پیگیری واریز)" />
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  disabled={!planKey || !days || busy}
+                  onClick={() => save({ planKey, extendDays: Number(days), note }, "اشتراک ثبت شد")}
+                >
+                  ثبت اشتراک
+                </Button>
+                {t.planKey && (
+                  <Button size="sm" variant="outline" disabled={busy} onClick={() => save({ planKey: null, note: "لغو اشتراک" }, "اشتراک لغو شد")}>
+                    برگرداندن به رایگان
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <Label htmlFor="pa-notes">یادداشت داخلی</Label>
+              <Textarea id="pa-notes" rows={2} value={notes ?? t.notes ?? ""} onChange={(e) => setNotes(e.target.value)} />
+            </div>
+
+            {t.events.length > 0 && (
+              <div className="max-h-24 overflow-hidden text-xs text-muted-foreground">
+                {t.events.slice(0, 4).map((e) => (
+                  <div key={e.id}>
+                    {formatShamsiDate(e.created_at)} — {e.plan_key ?? "رایگان"}{e.note ? ` — ${e.note}` : ""}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+        <DialogFooter className="gap-2 sm:justify-between">
+          {t && (
+            <Button
+              variant={t.status === "active" ? "destructive" : "default"}
+              size="sm"
+              disabled={busy}
+              onClick={() => save({ status: t.status === "active" ? "suspended" : "active" }, t.status === "active" ? "مطب غیرفعال شد" : "مطب فعال شد")}
+            >
+              {t.status === "active" ? "غیرفعال کردن مطب" : "فعال کردن مطب"}
+            </Button>
+          )}
+          <div className="flex gap-2">
+            {notes !== null && (
+              <Button size="sm" variant="outline" disabled={busy} onClick={() => save({ notes }, "یادداشت ذخیره شد").then(() => setNotes(null))}>
+                ذخیرهٔ یادداشت
+              </Button>
+            )}
+            <Button size="sm" variant="ghost" onClick={onClose}>بستن</Button>
+          </div>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// ── Plans ──────────────────────────────────────────────────────────────────
+
+function PlansTab({ api }: { api: Api }) {
+  const plans = useQuery({ queryKey: ["pa", "plans"], queryFn: () => api.call<{ plans: Plan[]; features: FeatureDef[] }>("/plans") });
+  const [editing, setEditing] = useState<Plan | "new" | null>(null);
+  if (!plans.data) return <Spinner className="mx-auto mt-12 size-6" />;
+  return (
+    <div className="flex h-full flex-col gap-3">
+      <div className="flex items-center justify-between">
+        <p className="text-sm text-muted-foreground">
+          امکانات پایه (داشبورد، مراجعین، نوبت‌ها، صندوق، خدمات، کارمندان) برای همه باز است.
+        </p>
+        <Button size="sm" onClick={() => setEditing("new")}>پلن جدید</Button>
+      </div>
+      <div className="grid min-h-0 flex-1 auto-rows-min gap-3 overflow-hidden sm:grid-cols-2 lg:grid-cols-3">
+        {plans.data.plans.map((p) => (
+          <button key={p.key} type="button" onClick={() => setEditing(p)} className="text-right">
+            <Card className={cn("h-full transition hover:border-primary", !p.active && "opacity-60")}>
+              <CardHeader className="pb-1">
+                <CardTitle className="flex items-center justify-between text-base">
+                  {p.name}
+                  <span className="font-mono text-xs text-muted-foreground">{p.key}</span>
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-1 text-xs text-muted-foreground">
+                <div>{p.isFree ? "رایگان" : `${fa(p.priceToman)} تومان — ${fa(p.durationDays)} روز`}</div>
+                <div>{fa(p.smsMonthlyQuota)} پیامک در ماه — {fa(p.maxUsers)} کاربر</div>
+                <div className="line-clamp-2">{p.features.filter((f) => FEATURE_LABELS[f]).map((f) => FEATURE_LABELS[f]).join("، ")}</div>
+                {!p.active && <Badge variant="secondary">غیرفعال</Badge>}
+              </CardContent>
+            </Card>
+          </button>
+        ))}
+      </div>
+      <PlanDialog api={api} plan={editing} features={plans.data.features} onClose={() => setEditing(null)} />
+    </div>
+  );
+}
+
+function PlanDialog({ api, plan, features, onClose }: { api: Api; plan: Plan | "new" | null; features: FeatureDef[]; onClose: () => void }) {
+  const { toast } = useToast();
+  const qc = useQueryClient();
+  const blank: Plan = {
+    key: "", name: "", description: "", features: features.filter((f) => f.core).map((f) => f.key),
+    smsMonthlyQuota: 0, maxUsers: 1, priceToman: 0, durationDays: 30, isFree: false,
+    bazaarSku: null, myketSku: null, sortOrder: 10, active: true,
+  };
+  const [draft, setDraft] = useState<Plan>(blank);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (plan) setDraft(plan === "new" ? blank : plan);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [plan]);
+  const isNew = plan === "new";
+  const set = <K extends keyof Plan>(k: K, v: Plan[K]) => setDraft((d) => ({ ...d, [k]: v }));
+  const num = (v: string) => Number(v.replace(/\D/g, "") || 0);
+  const lockable = features.filter((f) => !f.core);
+
+  async function save() {
+    setBusy(true);
+    try {
+      await api.call(`/plans/${encodeURIComponent(draft.key.trim())}`, { method: "PUT", body: JSON.stringify(draft) });
+      await qc.invalidateQueries({ queryKey: ["pa"] });
+      toast({ title: "پلن ذخیره شد" });
+      onClose();
+    } catch (err) {
+      toast({ title: "ذخیره نشد", description: err instanceof Error ? err.message : undefined, variant: "destructive" });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const field = (label: string, child: ReactNode) => (
+    <div className="space-y-1">
+      <Label className="text-xs">{label}</Label>
+      {child}
+    </div>
+  );
+
+  return (
+    <Dialog open={plan !== null} onOpenChange={(o) => { if (!o) onClose(); }}>
+      <DialogContent className="max-h-[94vh] max-w-xl overflow-hidden" dir="rtl">
+        <DialogHeader>
+          <DialogTitle>{isNew ? "پلن جدید" : `ویرایش پلن «${draft.name}»`}</DialogTitle>
+        </DialogHeader>
+        <div className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-3">
+          {field("شناسه (انگلیسی)", <Input value={draft.key} onChange={(e) => set("key", e.target.value.toLowerCase())} disabled={!isNew} dir="ltr" />)}
+          {field("نام", <Input value={draft.name} onChange={(e) => set("name", e.target.value)} />)}
+          {field("قیمت (تومان)", <Input value={draft.priceToman} onChange={(e) => set("priceToman", num(e.target.value))} dir="ltr" disabled={draft.isFree} />)}
+          {field("مدت (روز)", <Input value={draft.durationDays} onChange={(e) => set("durationDays", num(e.target.value))} dir="ltr" disabled={draft.isFree} />)}
+          {field("پیامک در ماه", <Input value={draft.smsMonthlyQuota} onChange={(e) => set("smsMonthlyQuota", num(e.target.value))} dir="ltr" />)}
+          {field("حداکثر کاربر", <Input value={draft.maxUsers} onChange={(e) => set("maxUsers", Math.max(1, num(e.target.value)))} dir="ltr" />)}
+          {field("شناسهٔ محصول بازار", <Input value={draft.bazaarSku ?? ""} onChange={(e) => set("bazaarSku", e.target.value || null)} dir="ltr" />)}
+          {field("شناسهٔ محصول مایکت", <Input value={draft.myketSku ?? ""} onChange={(e) => set("myketSku", e.target.value || null)} dir="ltr" />)}
+          {field("ترتیب نمایش", <Input value={draft.sortOrder} onChange={(e) => set("sortOrder", num(e.target.value))} dir="ltr" />)}
+        </div>
+        {field("توضیح کوتاه", <Input value={draft.description} onChange={(e) => set("description", e.target.value)} />)}
+        <div>
+          <Label className="text-xs">امکانات این پلن</Label>
+          <div className="mt-1 grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+            {lockable.map((f) => (
+              <label key={f.key} className="flex items-center gap-2 text-sm">
+                <Checkbox
+                  checked={draft.features.includes(f.key)}
+                  onCheckedChange={(v) =>
+                    set("features", v ? [...draft.features, f.key] : draft.features.filter((x) => x !== f.key))
+                  }
+                />
+                {FEATURE_LABELS[f.key] ?? f.label}
+              </label>
+            ))}
+          </div>
+        </div>
+        <div className="flex gap-6 text-sm">
+          <label className="flex items-center gap-2"><Switch checked={draft.active} onCheckedChange={(v) => set("active", v)} /> فعال (در فهرست خرید)</label>
+          {draft.key !== "free" && (
+            <label className="flex items-center gap-2"><Switch checked={draft.isFree} onCheckedChange={(v) => set("isFree", v)} /> رایگان</label>
+          )}
+        </div>
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose}>انصراف</Button>
+          <Button onClick={save} disabled={busy || !draft.key.trim() || !draft.name.trim()}>ذخیره</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// ── Settings ───────────────────────────────────────────────────────────────
+
+function SettingsTab({ api }: { api: Api }) {
+  const { toast } = useToast();
+  const qc = useQueryClient();
+  const settings = useQuery({ queryKey: ["pa", "settings"], queryFn: () => api.call<PlatformSettings>("/settings") });
+  const [draft, setDraft] = useState<Partial<PlatformSettings> & { smsPassword?: string }>({});
+  const [patternsOpen, setPatternsOpen] = useState(false);
+  const [testPhone, setTestPhone] = useState("");
+  const [busy, setBusy] = useState(false);
+  const s = settings.data;
+  const v = useMemo(() => ({ ...s, ...draft }) as PlatformSettings & { smsPassword?: string }, [s, draft]);
+  if (!s) return <Spinner className="mx-auto mt-12 size-6" />;
+
+  async function save(body: Record<string, unknown>) {
+    setBusy(true);
+    try {
+      const r = await api.call<PlatformSettings>("/settings", { method: "PUT", body: JSON.stringify(body) });
+      qc.setQueryData(["pa", "settings"], r);
+      setDraft({});
+      toast({ title: "تنظیمات ذخیره شد" });
+      return true;
+    } catch (err) {
+      toast({ title: "ذخیره نشد", description: err instanceof Error ? err.message : undefined, variant: "destructive" });
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function testSms() {
+    setBusy(true);
+    try {
+      const r = await api.call<{ ok: boolean; error?: string }>("/settings/test-sms", { method: "POST", body: JSON.stringify({ phone: testPhone }) });
+      toast({ title: r.ok ? "پیامک آزمایشی ارسال شد" : "ارسال نشد", description: r.error, variant: r.ok ? undefined : "destructive" });
+    } catch (err) {
+      toast({ title: "ارسال نشد", description: err instanceof Error ? err.message : undefined, variant: "destructive" });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const set = (k: string, value: string) => setDraft((d) => ({ ...d, [k]: value }));
+  const filledPatterns = Object.values(s.patterns).filter(Boolean).length;
+
+  return (
+    <div className="grid gap-3 md:grid-cols-2">
+      <Card>
+        <CardHeader className="pb-2"><CardTitle className="text-base">برنامه</CardTitle></CardHeader>
+        <CardContent className="space-y-2 text-sm">
+          <div className="space-y-1">
+            <Label className="text-xs">نام برنامه (صفحهٔ ورود)</Label>
+            <Input value={v.appName} onChange={(e) => set("appName", e.target.value)} placeholder="نرم‌افزار مدیریت مطب زیبایی" />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs">تلفن پشتیبانی / فروش (در صفحهٔ اشتراک)</Label>
+            <Input value={v.supportPhone} onChange={(e) => set("supportPhone", e.target.value)} dir="ltr" />
+          </div>
+          <Button size="sm" disabled={busy} onClick={() => save({ appName: v.appName, supportPhone: v.supportPhone })}>ذخیره</Button>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="flex items-center gap-2 text-base"><MessageSquare className="h-4 w-4" /> پنل پیامک مرکزی (ملی‌پیامک)</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-2 text-sm">
+          <div className="grid grid-cols-2 gap-2">
+            <div className="space-y-1">
+              <Label className="text-xs">نام کاربری</Label>
+              <Input value={v.smsUsername} onChange={(e) => set("smsUsername", e.target.value)} dir="ltr" />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs">شمارهٔ فرستنده</Label>
+              <Input value={v.smsFrom} onChange={(e) => set("smsFrom", e.target.value)} dir="ltr" />
+            </div>
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs">کلید وب‌سرویس</Label>
+            <Input
+              type="password"
+              value={draft.smsPassword ?? ""}
+              onChange={(e) => set("smsPassword", e.target.value)}
+              placeholder={s.smsHasPassword ? "•••••••• (برای تغییر وارد کنید)" : "کلید وب‌سرویس"}
+              dir="ltr"
+            />
+          </div>
+          <div className="flex items-center justify-between">
+            <label className="flex items-center gap-2">
+              <Switch
+                checked={v.smsSendMode === "pattern"}
+                onCheckedChange={(on) => setDraft((d) => ({ ...d, smsSendMode: on ? "pattern" : "normal" }))}
+              />
+              ارسال خدماتی (پترن)
+            </label>
+            <Button size="sm" variant="outline" onClick={() => setPatternsOpen(true)}>
+              کدهای پترن ({fa(filledPatterns)})
+            </Button>
+          </div>
+          <Button
+            size="sm"
+            disabled={busy}
+            onClick={() =>
+              save({
+                smsUsername: v.smsUsername,
+                smsFrom: v.smsFrom,
+                smsSendMode: v.smsSendMode,
+                ...(draft.smsPassword ? { smsPassword: draft.smsPassword } : {}),
+              })
+            }
+          >
+            ذخیرهٔ پنل
+          </Button>
+          <div className="flex gap-2 border-t pt-2">
+            <Input value={testPhone} onChange={(e) => setTestPhone(e.target.value)} placeholder="شماره برای پیامک آزمایشی" dir="ltr" />
+            <Button size="sm" variant="outline" disabled={busy || testPhone.length < 10} onClick={testSms}>ارسال آزمایشی</Button>
+          </div>
+        </CardContent>
+      </Card>
+
+      <PatternsDialog
+        open={patternsOpen}
+        initial={s.patterns}
+        busy={busy}
+        onClose={() => setPatternsOpen(false)}
+        onSave={async (patterns) => { if (await save({ patterns })) setPatternsOpen(false); }}
+      />
+    </div>
+  );
+}
+
+function PatternsDialog({ open, initial, busy, onClose, onSave }: {
+  open: boolean; initial: Record<string, string>; busy: boolean; onClose: () => void; onSave: (p: Record<string, string>) => void;
+}) {
+  const [draft, setDraft] = useState(initial);
+  useEffect(() => { if (open) setDraft(initial); }, [open, initial]);
+  return (
+    <Dialog open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
+      <DialogContent className="max-h-[94vh] max-w-2xl overflow-hidden" dir="rtl">
+        <DialogHeader>
+          <DialogTitle>کدهای پترن پنل مرکزی</DialogTitle>
+        </DialogHeader>
+        <p className="text-xs text-muted-foreground">
+          متغیرهای هر پترن همان ترتیب نسخهٔ دسکتاپ است (صفحهٔ پیامک ← تنظیمات). «کد ورود» فقط یک متغیر دارد: {"{0}"} کد.
+          اگر کد ورود خالی باشد، کد با خط عادی (شمارهٔ فرستنده) فرستاده می‌شود.
+        </p>
+        <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 sm:grid-cols-3">
+          {Object.keys(PATTERN_LABELS).map((k) => (
+            <div key={k} className="space-y-0.5">
+              <Label className="text-[11px]">{PATTERN_LABELS[k]}</Label>
+              <Input
+                className="h-8"
+                value={draft[k] ?? ""}
+                onChange={(e) => setDraft((d) => ({ ...d, [k]: e.target.value.replace(/\D/g, "") }))}
+                dir="ltr"
+                inputMode="numeric"
+              />
+            </div>
+          ))}
+        </div>
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose}>انصراف</Button>
+          <Button disabled={busy} onClick={() => onSave(draft)}>ذخیره</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// ── Page ───────────────────────────────────────────────────────────────────
+
+const TABS = [
+  { key: "tenants", label: "مطب‌ها", icon: Building2 },
+  { key: "plans", label: "پلن‌ها", icon: Crown },
+  { key: "settings", label: "تنظیمات", icon: Settings },
+] as const;
+
+export default function PlatformAdmin() {
+  const api = useAdminApi();
+  const [tab, setTab] = useState<(typeof TABS)[number]["key"]>("tenants");
+  useEffect(() => {
+    document.title = "مدیریت سامانه";
+  }, []);
+  if (!api.token) return <AdminLogin onLogin={api.login} />;
+  return (
+    <div className="flex h-screen flex-col overflow-hidden bg-muted/30" dir="rtl">
+      <header className="flex items-center gap-3 border-b bg-background px-4 py-2">
+        <ShieldCheck className="h-5 w-5 text-primary" />
+        <span className="font-bold">مدیریت سامانه</span>
+        <nav className="mr-4 flex gap-1">
+          {TABS.map((t) => (
+            <Button key={t.key} size="sm" variant={tab === t.key ? "default" : "ghost"} onClick={() => setTab(t.key)}>
+              <t.icon className="h-4 w-4" />
+              <span className="hidden sm:inline">{t.label}</span>
+            </Button>
+          ))}
+        </nav>
+        <Button size="icon" variant="ghost" className="mr-auto" onClick={api.logout} title="خروج">
+          <LogOut className="h-4 w-4" />
+        </Button>
+      </header>
+      <main className="mx-auto min-h-0 w-full max-w-6xl flex-1 overflow-hidden p-4">
+        {tab === "tenants" && <TenantsTab api={api} />}
+        {tab === "plans" && <PlansTab api={api} />}
+        {tab === "settings" && <SettingsTab api={api} />}
+      </main>
+    </div>
+  );
+}

@@ -87,6 +87,8 @@ function SettingsTab() {
 
   const usernameVal = username ?? settings.username;
   const fromVal = from ?? settings.from;
+  // نسخهٔ آنلاین: همهٔ مطب‌ها از پنل مرکزی سامانه می‌فرستند؛ پنل و کدهای پترن اینجا تنظیم نمی‌شود
+  const central = (settings as { centralPanel?: boolean }).centralPanel === true;
 
   function saveConnection() {
     update.mutate({
@@ -174,8 +176,41 @@ function SettingsTab() {
 
   return (
     <div className="grid gap-6 lg:grid-cols-2">
+      {central && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <PlugZap className="size-5" />
+              پیامک از پنل سامانه
+            </CardTitle>
+            <CardDescription>
+              پیامک‌های مطب از پنل مرکزی سامانه ارسال می‌شود و نیازی به خرید پنل جداگانه نیست. هر ماه به اندازهٔ سهمیهٔ اشتراک مطب می‌توانید پیامک بفرستید.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <Button variant="outline" onClick={() => setCreditEnabled(true)} disabled={creditFetching} data-testid="button-check-credit">
+              <Zap className="size-4" />
+              {creditFetching ? "در حال بررسی..." : "باقی‌ماندهٔ سهمیهٔ این ماه"}
+            </Button>
+            {creditEnabled && credit && !creditFetching && (
+              credit.ok ? (
+                <div className="flex items-center gap-2 text-sm text-green-600 dark:text-green-500">
+                  <CheckCircle2 className="size-4" />
+                  {toPersianDigits(Math.round(credit.credit ?? 0).toLocaleString("en-US"))} پیامک تا پایان این ماه باقی مانده است
+                </div>
+              ) : (
+                <div className="flex items-center gap-2 text-sm text-destructive">
+                  <XCircle className="size-4" />
+                  {credit.error ?? "بررسی انجام نشد"}
+                </div>
+              )
+            )}
+          </CardContent>
+        </Card>
+      )}
+
       {/* Connection */}
-      <Card>
+      {!central && <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <PlugZap className="size-5" />
@@ -253,7 +288,7 @@ function SettingsTab() {
             )
           )}
         </CardContent>
-      </Card>
+      </Card>}
 
       {/* Automatic SMS */}
       <Card>
@@ -462,7 +497,7 @@ function SettingsTab() {
       </Card>
 
       {/* Pattern (service) send */}
-      <Card className="lg:col-span-2">
+      {!central && <Card className="lg:col-span-2">
         <CardHeader>
           <div className="flex items-start justify-between gap-4">
             <div className="space-y-1.5">
@@ -529,7 +564,7 @@ function SettingsTab() {
             </Button>
           </CardContent>
         )}
-      </Card>
+      </Card>}
     </div>
   );
 }
@@ -991,15 +1026,17 @@ function SendTab() {
               <Award className="size-4" />
               اعضای باشگاه
             </Button>
-            <Button
-              variant={mode === "pattern" ? "default" : "outline"}
-              size="sm"
-              onClick={() => setMode("pattern")}
-              data-testid="button-mode-pattern"
-            >
-              <Zap className="size-4" />
-              پیامک خدماتی
-            </Button>
+            {!(settings as { centralPanel?: boolean } | undefined)?.centralPanel && (
+              <Button
+                variant={mode === "pattern" ? "default" : "outline"}
+                size="sm"
+                onClick={() => setMode("pattern")}
+                data-testid="button-mode-pattern"
+              >
+                <Zap className="size-4" />
+                پیامک خدماتی
+              </Button>
+            )}
           </div>
 
           {mode === "birthday" && (

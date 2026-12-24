@@ -66,7 +66,7 @@ export const resolveClinic: RequestHandler = (req, res, next) => {
       return;
     }
     if (tenant.status !== "active") {
-      res.status(403).json({ error: "clinic_suspended", message: "حساب این مطب غیرفعال شده است؛ با پشتیبانی تماس بگیرید" });
+      res.status(403).json({ code: "clinic_suspended", error: "حساب این مطب غیرفعال شده است؛ با پشتیبانی تماس بگیرید", message: "حساب این مطب غیرفعال شده است؛ با پشتیبانی تماس بگیرید" });
       return;
     }
     const clinicDb = await getClinicDb(tenantId);

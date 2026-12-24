@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNotifyLoyaltyMembers } from "@workspace/api-client-react";
 import type { LoyaltyNotifyResult } from "@workspace/api-client-react";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -12,6 +12,7 @@ import { useToast } from "@/hooks/use-toast";
 import { toastApiError } from "@/lib/api-error";
 import { toPersianDigits } from "@/lib/format";
 import { MessageSquare, Send } from "lucide-react";
+import { useClinicName, useIsOnline } from "@/hooks/use-platform";
 
 // ─── پیام دستی باشگاه ──────────────────────────────────────────────────────────
 // به یک عضو (target) یا همهٔ اعضا (target = null با فیلتر سطح/موجودی/انقضا)، در هر لحظه.
@@ -19,25 +20,31 @@ import { MessageSquare, Send } from "lucide-react";
 
 const SITE = " www.drjavadyari.ir";
 
-const PRESETS: Array<{ key: string; label: string; text: string; onlyExpiring?: boolean }> = [
-  {
-    key: "balance",
-    label: "موجودی کیف پول",
-    text: "{نام} عزیز، موجودی کیف پول شما در باشگاه مشتریان مطب زیبایی دکتر یاری {موجودی} تومان است و در مراجعهٔ بعدی می‌توانید از آن استفاده کنید." + SITE,
-  },
-  {
-    key: "expiry",
-    label: "یادآوری انقضای اعتبار",
-    text: "{نام} عزیز، {مبلغ_انقضا} تومان از اعتبار کیف پول شما در مطب زیبایی دکتر یاری تا {تاریخ_انقضا} منقضی می‌شود. برای استفاده از آن نوبت بگیرید." + SITE,
-    onlyExpiring: true,
-  },
-  {
-    key: "both",
-    label: "موجودی + انقضا",
-    text: "{نام} عزیز، موجودی کیف پول شما در مطب زیبایی دکتر یاری {موجودی} تومان است که {مبلغ_انقضا} تومان آن تا {تاریخ_انقضا} منقضی می‌شود. برای استفاده از آن نوبت بگیرید." + SITE,
-    onlyExpiring: true,
-  },
-];
+type Preset = { key: string; label: string; text: string; onlyExpiring?: boolean };
+
+// متن‌های آماده با نام مطب؛ نشانی سایت فقط در نسخهٔ خود مطب دکتر یاری
+function buildPresets(clinic: string, site: string): Preset[] {
+  const c = clinic || "مطب ما";
+  return [
+    {
+      key: "balance",
+      label: "موجودی کیف پول",
+      text: `{نام} عزیز، موجودی کیف پول شما در باشگاه مشتریان ${c} {موجودی} تومان است و در مراجعهٔ بعدی می‌توانید از آن استفاده کنید.` + site,
+    },
+    {
+      key: "expiry",
+      label: "یادآوری انقضای اعتبار",
+      text: `{نام} عزیز، {مبلغ_انقضا} تومان از اعتبار کیف پول شما در ${c} تا {تاریخ_انقضا} منقضی می‌شود. برای استفاده از آن نوبت بگیرید.` + site,
+      onlyExpiring: true,
+    },
+    {
+      key: "both",
+      label: "موجودی + انقضا",
+      text: `{نام} عزیز، موجودی کیف پول شما در ${c} {موجودی} تومان است که {مبلغ_انقضا} تومان آن تا {تاریخ_انقضا} منقضی می‌شود. برای استفاده از آن نوبت بگیرید.` + site,
+      onlyExpiring: true,
+    },
+  ];
+}
 
 const VARIABLES = ["{نام}", "{موجودی}", "{مبلغ_انقضا}", "{تاریخ_انقضا}", "{سطح}"];
 const USES_EXPIRY = /\{\s*(مبلغ_انقضا|تاریخ_انقضا)\s*\}/;
@@ -54,6 +61,9 @@ export function LoyaltyNotifyDialog({
 }) {
   const { toast } = useToast();
   const bulk = target === null;
+  const clinicName = useClinicName();
+  const online = useIsOnline();
+  const PRESETS = useMemo(() => buildPresets(clinicName, online ? "" : SITE), [clinicName, online]);
   const [preset, setPreset] = useState(PRESETS[0].key);
   const [message, setMessage] = useState(PRESETS[0].text);
   const [tiers, setTiers] = useState<LoyaltyTierKey[]>([]);

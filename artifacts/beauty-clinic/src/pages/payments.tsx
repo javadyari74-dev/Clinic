@@ -1,4 +1,5 @@
 import { PageHeader } from "@/components/page-header";
+import { useClinicName } from "@/hooks/use-platform";
 import { StatCard } from "@/components/stat-card";
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import {
@@ -165,6 +166,7 @@ async function sendReceiptSms(paymentId: number): Promise<void> {
 }
 
 function ReceiptDialog({ receipt, open, onClose }: { receipt: ReceiptData | null; open: boolean; onClose: () => void }) {
+  const clinicName = useClinicName();
   const { toast } = useToast();
   const [sending, setSending] = useState(false);
   if (!receipt) return null;
@@ -196,7 +198,7 @@ function ReceiptDialog({ receipt, open, onClose }: { receipt: ReceiptData | null
         <div id="payment-receipt-print" className="space-y-4 font-vazirmatn" dir="rtl">
           {/* Header */}
           <div className="text-center border-b pb-3">
-            <div className="font-bold text-base text-rose-800">مطب زیبایی دکتر یاری</div>
+            <div className="font-bold text-base text-rose-800">{clinicName}</div>
             <div className="text-xs text-muted-foreground mt-1">{formatShamsiDate(receipt.paidAt, true)}</div>
           </div>
 

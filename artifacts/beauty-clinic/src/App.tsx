@@ -14,6 +14,8 @@ import { Layout, navItems, canAccessNavItem } from "@/components/layout";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { AuthProvider, useAuth, type Permission } from "@/hooks/use-auth";
 import { pageLoaders, prefetchCommonRoutes } from "@/lib/page-loaders";
+import { PERMISSION_FEATURE, useFeatureLock } from "@/hooks/use-platform";
+import { LockedFeature } from "@/components/locked-feature";
 
 const NotFound = lazy(pageLoaders.notFound);
 const Login = lazy(pageLoaders.login);
@@ -40,6 +42,8 @@ const Users = lazy(pageLoaders.users);
 const Laser = lazy(pageLoaders.laser);
 const ClientErrors = lazy(pageLoaders.clientErrors);
 const ActivityLog = lazy(pageLoaders.activityLog);
+const Subscription = lazy(pageLoaders.subscription);
+const PlatformAdmin = lazy(pageLoaders.platformAdmin);
 
 function PageFallback() {
   return (
@@ -106,11 +110,15 @@ function Protected({
 }) {
   const { user, hasPermission } = useAuth();
   const fallback = useFirstAllowedPath();
+  const isLocked = useFeatureLock();
   const allowed = canAccessNavItem(
     { permission, adminOnly },
     user?.role,
     hasPermission,
   );
+  // نسخهٔ آنلاین: بخشی که در اشتراک مطب نیست
+  const feature = permission ? PERMISSION_FEATURE[permission] : undefined;
+  if (allowed && feature && isLocked(feature)) return <LockedFeature feature={feature} />;
   if (allowed) return <>{children}</>;
   if (fallback) return <Redirect to={fallback} />;
   return (
@@ -127,8 +135,20 @@ function Router() {
   useEffect(() => {
     if (user) {
       prefetchCommonRoutes();
+    } else {
+      // خروج: دادهٔ کاربر/مطب قبلی در حافظه نماند (نسخهٔ آنلاین: مطب دیگری ممکن است وارد شود)
+      queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== "/api/platform/info" });
     }
   }, [user]);
+
+  // پنل مدیر سامانه (نسخهٔ آنلاین): ورود جدا از کاربران مطب‌ها
+  if (location === "/platform-admin" || location.startsWith("/platform-admin/")) {
+    return (
+      <Suspense fallback={<PageFallback />}>
+        <PlatformAdmin />
+      </Suspense>
+    );
+  }
 
   if (!user) {
     return (
@@ -259,6 +279,11 @@ function Router() {
             <Route path="/activity-log">
               <Protected adminOnly>
                 <ActivityLog />
+              </Protected>
+            </Route>
+            <Route path="/subscription">
+              <Protected adminOnly>
+                <Subscription />
               </Protected>
             </Route>
             <Route component={NotFound} />

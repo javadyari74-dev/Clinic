@@ -24,6 +24,8 @@ export const pageLoaders = {
   laser: () => import("@/pages/laser"),
   clientErrors: () => import("@/pages/client-errors"),
   activityLog: () => import("@/pages/activity-log"),
+  subscription: () => import("@/pages/subscription"),
+  platformAdmin: () => import("@/pages/platform-admin"),
 };
 
 const routeLoaders: Record<string, () => Promise<unknown>> = {
@@ -49,6 +51,7 @@ const routeLoaders: Record<string, () => Promise<unknown>> = {
   "/users": pageLoaders.users,
   "/client-errors": pageLoaders.clientErrors,
   "/activity-log": pageLoaders.activityLog,
+  "/subscription": pageLoaders.subscription,
 };
 
 const prefetched = new Set<string>();
