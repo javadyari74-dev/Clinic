@@ -25,6 +25,7 @@ export const FIELD_TYPES = [
   "staff",
   "payment",
   "product",
+  "expense",
   "appointment",
   // فیلدهای پیشرفته
   "signature",
@@ -43,7 +44,7 @@ export type ShowIfOp = (typeof SHOW_IF_OPS)[number];
 export interface ShowIf { field: string; op: ShowIfOp; value: string }
 
 /** Field types whose value can be used in a formula. */
-const NUMERIC_TYPES = new Set(["number", "money", "checkbox", "formula", "service", "payment", "product"]);
+const NUMERIC_TYPES = new Set(["number", "money", "checkbox", "formula", "service", "payment", "product", "expense"]);
 const MAX_TABLE_ROWS = 50;
 const MAX_MARKERS = 60;
 
@@ -83,6 +84,8 @@ export interface SectionField {
   map?: "face" | "body";
   /** متن رضایت‌نامه (فیلد امضا) یا متن توضیح (فیلد «متن توضیحی») */
   content?: string;
+  /** فیلد «کالا از انبار»: فروش با قیمت (در پرداخت حساب می‌شود) به‌جای مصرف */
+  sell?: boolean;
 }
 
 export type PatientLink = "none" | "optional" | "required";
@@ -96,10 +99,17 @@ export interface SectionWorkflow {
 export const STATUS_COLORS = ["slate", "amber", "sky", "violet", "emerald", "rose"] as const;
 
 /** Settings kept together in the registry's «extra» column (new ones are added here). */
+export interface SmsTemplate { title: string; text: string }
+/** پیامک مراقبت پس از درمان: N روز بعد از ثبت رکورد برای بیمار */
+export interface SectionAftercare { enabled: boolean; days: number; text: string; patternCode: string }
+
 export interface SectionExtra {
   workflow: SectionWorkflow | null;
   /** کارت خلاصه در داشبورد مطب */
   dashboard: boolean;
+  /** متن‌های آمادهٔ پیامک دستی از هر رکورد */
+  smsTemplates: SmsTemplate[];
+  aftercare: SectionAftercare | null;
 }
 
 export interface CustomSection {
@@ -118,6 +128,8 @@ export interface CustomSection {
   active: boolean;
   workflow: SectionWorkflow | null;
   dashboard: boolean;
+  smsTemplates: SmsTemplate[];
+  aftercare: SectionAftercare | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -200,7 +212,29 @@ function fromRow(r: SectionRow): CustomSection {
 
 function extraOf(raw: string | null): SectionExtra {
   const e = parseJson<Partial<SectionExtra>>(raw, {});
-  return { workflow: e.workflow ?? null, dashboard: Boolean(e.dashboard) };
+  return { workflow: e.workflow ?? null, dashboard: Boolean(e.dashboard), smsTemplates: Array.isArray(e.smsTemplates) ? e.smsTemplates : [], aftercare: e.aftercare ?? null };
+}
+
+function normalizeSmsTemplates(raw: unknown): SmsTemplate[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .slice(0, 10)
+    .map((t) => {
+      const o = (t ?? {}) as Record<string, unknown>;
+      return { title: str(o.title, 40), text: String(o.text ?? "").trim().slice(0, 500) };
+    })
+    .filter((t) => t.text)
+    .map((t, i) => ({ ...t, title: t.title || `متن ${i + 1}` }));
+}
+
+function normalizeAftercare(raw: unknown): SectionAftercare | null {
+  if (!raw || typeof raw !== "object") return null;
+  const o = raw as Record<string, unknown>;
+  if (!o.enabled) return null;
+  const text = String(o.text ?? "").trim().slice(0, 500);
+  const patternCode = str(o.patternCode, 20).replace(/[^0-9]/g, "");
+  if (!text && !patternCode) throw new Error("متن پیامک مراقبت پس از درمان را بنویسید");
+  return { enabled: true, days: Math.max(0, Math.min(60, Math.round(Number(o.days) || 0))), text, patternCode };
 }
 
 function normalizeWorkflow(raw: unknown): SectionWorkflow | null {
@@ -265,7 +299,7 @@ export function normalizeSection(input: Record<string, unknown>, existing?: Cust
     while (seen.has(key)) key = newKey("f_");
     seen.add(key);
     const options =
-      type === "select" || type === "multiselect"
+      type === "select" || type === "multiselect" || type === "expense"
         ? [...new Set((Array.isArray(f.options) ? f.options : []).map((o) => str(o, 60)).filter(Boolean))].slice(0, 50)
         : [];
     if ((type === "select" || type === "multiselect") && options.length < 2) {
@@ -298,6 +332,7 @@ export function normalizeSection(input: Record<string, unknown>, existing?: Cust
     if (type === "signature" || type === "info") out.content = String(f.content ?? "").trim().slice(0, 5000);
     if (type === "info" && !out.content) throw new Error(`فیلد «${label}»: متن را بنویسید`);
     if (type === "bodymap") out.map = f.map === "body" ? "body" : "face";
+    if (type === "product" && f.sell) out.sell = true;
     if (type === "table") {
       const rawCols = Array.isArray(f.columns) ? f.columns : [];
       const colSeen = new Set<string>();
@@ -359,8 +394,8 @@ export function normalizeSection(input: Record<string, unknown>, existing?: Cust
       }
     }
   });
-  for (const t of ["product", "appointment"] as const) {
-    if (fields.filter((f) => f.type === t).length > 1) throw new Error(`هر بخش فقط یک فیلد «${t === "product" ? "کالا از انبار" : "نوبت بعدی"}» می‌تواند داشته باشد`);
+  for (const [t, name] of [["product", "کالا از انبار"], ["appointment", "نوبت بعدی"], ["expense", "هزینه"]] as const) {
+    if (fields.filter((f) => f.type === t).length > 1) throw new Error(`هر بخش فقط یک فیلد «${name}» می‌تواند داشته باشد`);
   }
   if (fields.some((f) => f.type === "appointment") && patientLink === "none") {
     throw new Error("فیلد «نوبت بعدی» فقط در بخشی که به بیمار وصل است کار می‌کند");
@@ -369,10 +404,17 @@ export function normalizeSection(input: Record<string, unknown>, existing?: Cust
   if (payments.length > 1) throw new Error("هر بخش فقط یک فیلد «پرداخت» می‌تواند داشته باشد");
   if (payments.length === 1) {
     if (patientLink === "none") throw new Error("فیلد «پرداخت» فقط در بخشی که به بیمار وصل است کار می‌کند");
-    if (!fields.some((f) => f.type === "service")) throw new Error("برای فیلد «پرداخت»، دست‌کم یک فیلد «خدمت» هم لازم است");
+    if (!fields.some((f) => f.type === "service" || (f.type === "product" && f.sell))) {
+      throw new Error("برای فیلد «پرداخت»، یک فیلد «خدمت» یا «کالا» با فروش هم لازم است");
+    }
   }
   if (fields.some((f) => f.reminder) && patientLink === "none") {
     throw new Error("یادآوری پیامکی فقط وقتی کار می‌کند که بخش به بیمار وصل باشد");
+  }
+  const aftercare = normalizeAftercare(input.aftercare);
+  const smsTemplates = normalizeSmsTemplates(input.smsTemplates);
+  if ((aftercare || smsTemplates.length) && patientLink === "none") {
+    throw new Error("پیامک به بیمار فقط وقتی کار می‌کند که بخش به بیمار وصل باشد");
   }
 
   const plans = Array.isArray(input.plans) ? [...new Set(input.plans.map((p) => str(p, 40)).filter(Boolean))] : null;
@@ -394,6 +436,8 @@ export function normalizeSection(input: Record<string, unknown>, existing?: Cust
     active: input.active === undefined ? (existing?.active ?? true) : Boolean(input.active),
     workflow: normalizeWorkflow(input.workflow),
     dashboard: Boolean(input.dashboard),
+    smsTemplates,
+    aftercare,
   };
 }
 
@@ -408,7 +452,7 @@ export async function saveSection(s: Omit<CustomSection, "createdAt" | "updatedA
     [
       s.key, s.name, s.icon, s.color, s.description, JSON.stringify(s.fields), s.patientLink,
       s.plans ? JSON.stringify(s.plans) : null, s.tenantIds ? JSON.stringify(s.tenantIds) : null, s.sortOrder, s.active ? 1 : 0,
-      JSON.stringify({ workflow: s.workflow, dashboard: s.dashboard } satisfies SectionExtra),
+      JSON.stringify({ workflow: s.workflow, dashboard: s.dashboard, smsTemplates: s.smsTemplates, aftercare: s.aftercare } satisfies SectionExtra),
     ],
   );
 }
@@ -544,18 +588,38 @@ export function normalizeValues(section: CustomSection, raw: unknown): Record<st
         break;
       }
       case "product": {
-        // [{id, qty}]؛ با ذخیره از موجودی انبار کم می‌شود
-        const seen = new Map<number, number>();
+        // [{id, qty, price?}]؛ با ذخیره از موجودی انبار کم می‌شود؛ در حالت فروش، قیمت واحد هم دارد
+        const seen = new Map<number, { qty: number; price: number | null }>();
         for (const x of (Array.isArray(v) ? v : [v]).slice(0, 30)) {
           const o = (x ?? {}) as Record<string, unknown>;
           const id = Math.round(Number(o.id));
           const qty = Math.round(Number(toLatinDigits(String(o.qty ?? 1))));
           if (!(id > 0)) continue;
           if (!Number.isFinite(qty) || qty < 1 || qty > 100000) throw new Error(`«${f.label}»: تعداد درست نیست`);
-          seen.set(id, (seen.get(id) ?? 0) + qty);
+          let price: number | null = null;
+          if (f.sell && o.price !== undefined && o.price !== null && o.price !== "") {
+            price = Number(toLatinDigits(String(o.price)).replace(/[,٬\s]/g, ""));
+            if (!Number.isFinite(price) || price < 0) throw new Error(`«${f.label}»: قیمت درست نیست`);
+            price = Math.round(price);
+          }
+          const prev = seen.get(id);
+          seen.set(id, { qty: (prev?.qty ?? 0) + qty, price: price ?? prev?.price ?? null });
         }
         if (seen.size === 0 && f.required) throw new Error(`«${f.label}» را پر کنید`);
-        if (seen.size) out[f.key] = [...seen].map(([id, qty]) => ({ id, qty }));
+        if (seen.size) out[f.key] = [...seen].map(([id, x]) => (f.sell ? { id, qty: x.qty, price: x.price } : { id, qty: x.qty }));
+        break;
+      }
+      case "expense": {
+        // {amount, category}؛ با ذخیره در «هزینه‌های» حسابداری ثبت می‌شود
+        const o = (typeof v === "object" ? v : { amount: v }) as Record<string, unknown>;
+        const amount = Number(toLatinDigits(String(o.amount ?? "")).replace(/[,٬\s]/g, ""));
+        if (!o.amount || !Number.isFinite(amount) || amount <= 0) {
+          if (f.required) throw new Error(`«${f.label}» را وارد کنید`);
+          break;
+        }
+        let category = str(o.category, 60);
+        if (f.options.length && !f.options.includes(category)) category = f.options[0];
+        out[f.key] = { amount: Math.round(amount), category: category || f.label };
         break;
       }
       case "appointment": {
@@ -742,7 +806,13 @@ function numericValue(f: SectionField | undefined, v: unknown): number {
     case "payment":
       return Number((v as { amount?: number }).amount) || 0;
     case "product":
-      return (Array.isArray(v) ? v : []).reduce((a: number, o) => a + (Number((o as { qty?: number }).qty) || 0), 0);
+      // فروش: جمع مبلغ؛ مصرف: جمع تعداد
+      return (Array.isArray(v) ? v : []).reduce(
+        (a: number, o) => a + (f.sell ? (Number((o as { qty?: number }).qty) || 0) * (Number((o as { price?: number }).price) || 0) : Number((o as { qty?: number }).qty) || 0),
+        0,
+      );
+    case "expense":
+      return Number((v as { amount?: number }).amount) || 0;
     default:
       return Number(v) || 0;
   }
@@ -788,7 +858,13 @@ export function valueText(f: SectionField, v: unknown): string {
     return (v as { name?: string; price?: number | null }[]).map((o) => `${o.name ?? ""}${o.price != null ? ` (${o.price.toLocaleString("en-US")})` : ""}`).join("، ");
   }
   if (f.type === "product") {
-    return (Array.isArray(v) ? (v as { name?: string; qty: number; unit?: string | null }[]) : []).map((o) => `${o.name ?? ""} × ${o.qty}${o.unit ? ` ${o.unit}` : ""}`).join("، ");
+    return (Array.isArray(v) ? (v as { name?: string; qty: number; unit?: string | null; price?: number | null }[]) : [])
+      .map((o) => `${o.name ?? ""} × ${o.qty}${o.unit ? ` ${o.unit}` : ""}${o.price != null ? ` (${(o.price * o.qty).toLocaleString("en-US")})` : ""}`)
+      .join("، ");
+  }
+  if (f.type === "expense") {
+    const o = (v ?? {}) as { amount?: number; category?: string };
+    return `${(o.amount ?? 0).toLocaleString("en-US")} تومان${o.category ? ` — ${o.category}` : ""}`;
   }
   if (f.type === "appointment") {
     const o = (v ?? {}) as { date?: string; time?: string; serviceName?: string; code?: string };
@@ -821,6 +897,8 @@ export interface SectionTemplate {
   fields: TemplateField[];
   workflow?: { statuses: { label: string; color: string }[]; assign: boolean };
   dashboard?: boolean;
+  smsTemplates?: SmsTemplate[];
+  aftercare?: SectionAftercare;
 }
 
 export const SECTION_TEMPLATES: SectionTemplate[] = [
@@ -839,6 +917,32 @@ export const SECTION_TEMPLATES: SectionTemplate[] = [
       { label: "توضیحات", type: "textarea", showInList: false },
       { label: "پرداخت", type: "payment" },
       { label: "نوبت بعدی", type: "appointment", showInList: false },
+    ],
+  },
+  {
+    id: "product_sale",
+    name: "فروش محصول",
+    icon: "gift",
+    description: "فروش کرم و محصولات به مراجع بدون نیاز به خدمت: کم شدن از انبار و ثبت در صندوق",
+    patientLink: "required",
+    smsTemplates: [{ title: "تشکر از خرید", text: "{نام} عزیز، از خرید شما از {مطب} سپاسگزاریم." }],
+    fields: [
+      { label: "محصولات", type: "product", required: true, sell: true },
+      { label: "فروشنده", type: "staff" },
+      { label: "پرداخت", type: "payment" },
+      { label: "توضیحات", type: "textarea", showInList: false },
+    ],
+  },
+  {
+    id: "clinic_expenses",
+    name: "هزینه‌های جاری مطب",
+    icon: "file-text",
+    description: "ثبت هزینه‌ها با رسید؛ مستقیم در هزینه‌های حسابداری و سود و زیان",
+    patientLink: "none",
+    fields: [
+      { label: "شرح", type: "text", required: true },
+      { label: "مبلغ", type: "expense", required: true, options: ["اجاره", "قبض‌ها", "مواد مصرفی", "تعمیرات", "تبلیغات", "حقوق", "سایر"] },
+      { label: "عکس رسید", type: "photo", showInList: false },
     ],
   },
   {
@@ -904,6 +1008,8 @@ export const SECTION_TEMPLATES: SectionTemplate[] = [
     icon: "syringe",
     description: "نقطه‌گذاری روی صورت، ماده و تعداد واحد، محاسبهٔ خودکار مبلغ و پیگیری",
     patientLink: "required",
+    aftercare: { enabled: true, days: 0, patternCode: "", text: "{نام} عزیز، پس از تزریق امروز تا ۴ ساعت دراز نکشید، ناحیه را ماساژ ندهید و ۲۴ ساعت ورزش نکنید. {مطب}" },
+    smsTemplates: [{ title: "پیگیری حال", text: "{نام} عزیز، حالتان پس از {نوع تزریق} چطور است؟ اگر سؤالی دارید با {مطب} تماس بگیرید." }],
     fields: [
       { label: "نوع تزریق", type: "select", required: true, options: ["بوتاکس", "فیلر", "مزوتراپی", "PRP"] },
       { label: "برند / ماده", type: "text" },
@@ -922,6 +1028,7 @@ export const SECTION_TEMPLATES: SectionTemplate[] = [
     icon: "sun",
     description: "همهٔ جلسات یک دوره در یک جدول: تاریخ، ناحیه، انرژی دستگاه و واکنش پوست",
     patientLink: "required",
+    aftercare: { enabled: true, days: 1, patternCode: "", text: "{نام} عزیز، تا یک هفته پس از لیزر از ضدآفتاب استفاده کنید و از سونا، استخر و آفتاب مستقیم دوری کنید. {مطب}" },
     fields: [
       { label: "ناحیهٔ اصلی", type: "select", required: true, options: ["صورت", "زیر بغل", "دست", "پا", "بیکینی", "کل بدن"] },
       { label: "نوع پوست (فیتزپاتریک)", type: "select", options: ["I", "II", "III", "IV", "V", "VI"] },

@@ -92,7 +92,7 @@ export function evalFormula(formula: string, value: (key: string) => number): nu
   return Math.round(result * 100) / 100;
 }
 
-export const NUMERIC_TYPES = new Set(["number", "money", "checkbox", "formula", "service", "payment", "product"]);
+export const NUMERIC_TYPES = new Set(["number", "money", "checkbox", "formula", "service", "payment", "product", "expense"]);
 
 function numericValue(f: SectionField | undefined, v: unknown): number {
   if (!f || v === undefined || v === null || v === "") return 0;
@@ -104,7 +104,12 @@ function numericValue(f: SectionField | undefined, v: unknown): number {
     case "payment":
       return Number((v as { amount?: number }).amount) || 0;
     case "product":
-      return (Array.isArray(v) ? v : []).reduce((a: number, o) => a + (Number((o as { qty?: number }).qty) || 0), 0);
+      return (Array.isArray(v) ? v : []).reduce(
+        (a: number, o) => a + (f.sell ? (Number((o as { qty?: number }).qty) || 0) * (Number((o as { price?: number }).price) || 0) : Number((o as { qty?: number }).qty) || 0),
+        0,
+      );
+    case "expense":
+      return Number((v as { amount?: number }).amount) || 0;
     default:
       return Number(toLatinDigits(String(v)).replace(/[,٬\s]/g, "")) || 0;
   }

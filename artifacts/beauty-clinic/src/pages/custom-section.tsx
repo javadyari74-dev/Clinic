@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useParams, Link } from "wouter";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { customFetch } from "@workspace/api-client-react";
-import { Camera, ChevronLeft, ChevronRight, Download, Lock, Minus, Pencil, Plus, Printer, Search, Trash2, X } from "lucide-react";
+import { Camera, ChevronLeft, ChevronRight, Download, Lock, MessageSquare, Minus, Pencil, Plus, Printer, Search, Trash2, X } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -37,6 +37,7 @@ import {
   uploadImageBlob,
   valueText,
   PAYMENT_METHOD_LABELS,
+  type LinkedExpense,
   statusStyle,
   type ClinicSection,
   type CustomRecord,
@@ -51,10 +52,12 @@ import {
 interface SectionOptions {
   services: { id: number; name: string; price: number; category: string | null }[];
   staff: { id: number; name: string; role: string | null }[];
-  products: { id: number; name: string; unit: string | null; quantity: number }[];
+  products: { id: number; name: string; unit: string | null; quantity: number; salePrice: number | null }[];
   inventory: boolean;
   canPay: boolean;
   canBook: boolean;
+  canExpense?: boolean;
+  canSms?: boolean;
 }
 
 interface FieldCtx {
@@ -66,12 +69,17 @@ interface FieldCtx {
 const fmt = (n: number) => toPersianDigits(Math.round(n).toLocaleString("en-US"));
 const fmtNum = (n: number) => toPersianDigits(n.toLocaleString("en-US", { maximumFractionDigits: 2 }));
 
-/** Total price of the chosen services (default amount of the payment). */
+/** Total price of the chosen services and sold products (default amount of the payment). */
 function servicePrice(section: ClinicSection, data: Record<string, unknown>): number {
-  return section.fields
+  const services = section.fields
     .filter((x) => x.type === "service")
     .flatMap((x) => servicesOf(data[x.key]))
     .reduce((a, o) => a + Number(o.price ?? 0), 0);
+  const sold = section.fields
+    .filter((x) => x.type === "product" && x.sell)
+    .flatMap((x) => (Array.isArray(data[x.key]) ? (data[x.key] as LinkedProduct[]) : []))
+    .reduce((a, o) => a + o.qty * Number(o.price ?? 0), 0);
+  return services + sold;
 }
 
 const tehranToday = () => new Date(Date.now() + 3.5 * 3600_000).toISOString().slice(0, 10);
@@ -261,6 +269,13 @@ function FieldInput({ field, value, onChange, ctx }: { field: SectionField; valu
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-sm">{o.name}</div>
                   {stock && <div className="text-[11px] text-muted-foreground">موجودی: {fmt(stock.quantity)} {stock.unit ?? ""}</div>}
+                  {field.sell && (
+                    <div className="mt-1 flex items-center gap-1 text-[11px]">
+                      <span className="shrink-0 text-muted-foreground">قیمت واحد:</span>
+                      <PriceInput value={Number(o.price ?? 0)} onChange={(n) => set(arr.map((x, j) => (j === i ? { ...x, price: n } : x)))} />
+                    </div>
+                  )}
+                  {field.sell && o.qty > 1 && <div className="text-[11px] text-muted-foreground">جمع: {fmt(o.qty * Number(o.price ?? 0))} تومان</div>}
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
                   <Button type="button" size="icon" variant="outline" className="h-8 w-8" onClick={() => set(arr.map((x, j) => (j === i ? { ...x, qty: x.qty + 1 } : x)))}><Plus className="h-3.5 w-3.5" /></Button>
@@ -277,8 +292,38 @@ function FieldInput({ field, value, onChange, ctx }: { field: SectionField; valu
           <AddPicker
             placeholder={ctx.options ? (list.length ? "＋ افزودن کالا از انبار" : "کالایی در انبار نیست") : "در حال بارگذاری…"}
             items={list.map((x) => ({ id: x.id, label: `${x.name} (موجودی ${fmt(x.quantity)}${x.unit ? ` ${x.unit}` : ""})`, disabled: x.quantity < 1 || arr.some((a) => a.id === x.id) }))}
-            onPick={(id) => { const it = list.find((x) => x.id === id); if (it) set([...arr, { id: it.id, name: it.name, unit: it.unit, qty: 1 }]); }}
+            onPick={(id) => { const it = list.find((x) => x.id === id); if (it) set([...arr, { id: it.id, name: it.name, unit: it.unit, qty: 1, ...(field.sell ? { price: it.salePrice ?? 0 } : {}) }]); }}
           />
+          {field.sell && arr.length > 0 && (
+            <div className="text-left text-xs font-bold">جمع فروش: {fmt(arr.reduce((a, o) => a + o.qty * Number(o.price ?? 0), 0))} تومان</div>
+          )}
+        </div>
+      );
+    }
+    case "expense": {
+      const o = (value ?? null) as LinkedExpense | null;
+      if (ctx.options && !ctx.options.canExpense && !o?.expenseId) {
+        return <p className="text-xs text-muted-foreground">برای ثبت هزینه در حسابداری، دسترسی «حسابداری» لازم است.</p>;
+      }
+      const cats = field.options.length ? field.options : [];
+      const category = o?.category ?? cats[0] ?? field.label;
+      return (
+        <div className="space-y-2 rounded-xl border p-2">
+          <div className="flex items-center gap-2 text-xs">
+            <span className="shrink-0 text-muted-foreground">مبلغ:</span>
+            <PriceInput value={Number(o?.amount ?? 0)} onChange={(n) => onChange(n > 0 ? { ...(o ?? {}), amount: n, category } : null)} />
+          </div>
+          {cats.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {cats.map((c) => (
+                <button key={c} type="button" onClick={() => onChange({ ...(o ?? { amount: 0 }), category: c })}
+                  className={`rounded-full border px-3 py-1 text-xs ${category === c ? "border-primary bg-primary text-primary-foreground" : "bg-background hover:bg-muted"}`}>
+                  {c}
+                </button>
+              ))}
+            </div>
+          )}
+          <p className="text-[11px] text-muted-foreground">{o?.expenseId ? "✓ در هزینه‌های حسابداری ثبت شده؛ با ویرایش همین‌جا به‌روز می‌شود." : "با ذخیره، در هزینه‌های حسابداری ثبت می‌شود."}</p>
         </div>
       );
     }
@@ -393,7 +438,7 @@ function FieldInput({ field, value, onChange, ctx }: { field: SectionField; valu
               {price > 0 && o.amount < price && (
                 <p className="text-[11px] text-amber-700">مانده ({fmt(price - o.amount)} تومان) به‌عنوان بدهی مراجع در صندوق می‌ماند.</p>
               )}
-              {price === 0 && <p className="text-[11px] text-muted-foreground">اول خدمت را انتخاب کنید.</p>}
+              {price === 0 && <p className="text-[11px] text-muted-foreground">اول خدمت یا محصول را انتخاب کنید.</p>}
             </>
           )}
         </div>
@@ -472,7 +517,7 @@ export function RecordFormDialog({
   const qc = useQueryClient();
   const [draft, setDraft] = useState<Draft>({ patientId: null, data: {} });
   const [busy, setBusy] = useState(false);
-  const needsOptions = Boolean(section.workflow?.assign) || section.fields.some((f) => ["service", "staff", "payment", "product", "appointment"].includes(f.type));
+  const needsOptions = Boolean(section.workflow?.assign) || section.fields.some((f) => ["service", "staff", "payment", "product", "appointment", "expense"].includes(f.type));
   const options = useSectionOptions(section, open && needsOptions);
   // با عوض شدن خدمت/قیمت، مبلغ پرداختی که هنوز با قیمت قبلی برابر بود هم به‌روز می‌شود
   const setValue = (f: SectionField, v: unknown) =>
@@ -666,6 +711,57 @@ async function printRecord(section: ClinicSection, record: CustomRecord, clinicN
   w.document.close();
 }
 
+function RecordSmsDialog({ section, record, open, onClose }: { section: ClinicSection; record: CustomRecord; open: boolean; onClose: () => void }) {
+  const { toast } = useToast();
+  const templates = section.smsTemplates ?? [];
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (open) setText(templates[0]?.text ?? "{نام} عزیز، "); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  const vars = ["نام", "مطب", ...section.fields.filter((f) => !["photo", "signature", "info", "table", "bodymap"].includes(f.type)).map((f) => f.label)];
+  const send = async () => {
+    setBusy(true);
+    try {
+      const r = await customFetch<{ text: string }>(`/api/custom-sections/${section.key}/records/${record.id}/sms`, {
+        method: "POST", body: JSON.stringify({ text }), headers: { "Content-Type": "application/json" },
+      });
+      toast({ title: "پیامک فرستاده شد", description: r.text });
+      onClose();
+    } catch (err) {
+      toast({ title: "فرستاده نشد", description: apiErrorMessage(err), variant: "destructive" });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-w-md">
+        <DialogHeader><DialogTitle>پیامک به {record.patient?.name ?? "بیمار"}</DialogTitle></DialogHeader>
+        {templates.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {templates.map((t) => (
+              <button key={t.title} type="button" onClick={() => setText(t.text)}
+                className={`rounded-full border px-3 py-1 text-xs ${text === t.text ? "border-primary bg-primary text-primary-foreground" : "bg-background hover:bg-muted"}`}>
+                {t.title}
+              </button>
+            ))}
+          </div>
+        )}
+        <Textarea rows={5} value={text} maxLength={500} onChange={(e) => setText(e.target.value)} />
+        <div className="flex flex-wrap gap-1">
+          {vars.map((v) => (
+            <button key={v} type="button" onClick={() => setText((t) => `${t}{${v}}`)} className="rounded-md bg-muted px-2 py-0.5 text-[11px] hover:bg-muted/70">{`{${v}}`}</button>
+          ))}
+        </div>
+        <p className="text-[11px] text-muted-foreground">متغیرها هنگام ارسال با مقدار همین رکورد پر می‌شوند. {record.patient?.phone ? `گیرنده: ${toPersianDigits(record.patient.phone)}` : ""}</p>
+        <DialogFooter className="gap-2">
+          <Button variant="ghost" onClick={onClose}>انصراف</Button>
+          <Button disabled={busy || !text.trim()} onClick={() => void send()}><MessageSquare className="h-4 w-4" /> ارسال</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export function RecordViewDialog({
   section,
   record,
@@ -681,7 +777,8 @@ export function RecordViewDialog({
 }) {
   const clinicName = useClinicName();
   const [photo, setPhoto] = useState<string | null>(null);
-  const opts = useSectionOptions(section, Boolean(record && section.workflow?.assign));
+  const [smsOpen, setSmsOpen] = useState(false);
+  const opts = useSectionOptions(section, Boolean(record));
   if (!record) return null;
   const assignee = opts.data?.staff.find((x) => x.id === record.assigneeId)?.name;
   return (
@@ -755,6 +852,9 @@ export function RecordViewDialog({
           <DialogFooter className="flex-row flex-wrap gap-2 sm:justify-between">
             <Button variant="ghost" size="sm" className="text-destructive" onClick={onDelete}><Trash2 className="h-4 w-4" /> حذف</Button>
             <div className="flex gap-2">
+              {record.patientId && opts.data?.canSms !== false && (
+                <Button variant="outline" size="sm" onClick={() => setSmsOpen(true)}><MessageSquare className="h-4 w-4" /> پیامک</Button>
+              )}
               <Button variant="outline" size="sm" onClick={() => void printRecord(section, record, clinicName)}><Printer className="h-4 w-4" /> چاپ</Button>
               <Button size="sm" onClick={onEdit}><Pencil className="h-4 w-4" /> ویرایش</Button>
             </div>
@@ -762,6 +862,7 @@ export function RecordViewDialog({
         </DialogContent>
       </Dialog>
       <PhotoViewer name={photo} onClose={() => setPhoto(null)} />
+      <RecordSmsDialog section={section} record={record} open={smsOpen} onClose={() => setSmsOpen(false)} />
     </>
   );
 }

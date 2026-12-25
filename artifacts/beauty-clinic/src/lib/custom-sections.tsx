@@ -8,7 +8,7 @@ import { API_BASE } from "@/hooks/use-platform";
 
 export type FieldType =
   | "text" | "textarea" | "number" | "money" | "date" | "select" | "multiselect" | "checkbox" | "photo" | "phone"
-  | "service" | "staff" | "payment" | "product" | "appointment"
+  | "service" | "staff" | "payment" | "product" | "appointment" | "expense"
   | "signature" | "formula" | "table" | "bodymap" | "info";
 
 export type TableColumnType = "text" | "number" | "money" | "date" | "select" | "checkbox";
@@ -41,6 +41,8 @@ export interface SectionField {
   columns?: TableColumn[];
   map?: "face" | "body";
   content?: string;
+  /** کالا: فروش با قیمت */
+  sell?: boolean;
 }
 
 export type PatientLink = "none" | "optional" | "required";
@@ -55,6 +57,7 @@ export interface SectionDef {
   patientLink: PatientLink;
   workflow?: SectionWorkflow | null;
   dashboard?: boolean;
+  smsTemplates?: SmsTemplate[];
 }
 
 export interface WorkflowStatus { key: string; label: string; color: string }
@@ -105,6 +108,7 @@ export const FIELD_TYPE_LABELS: Record<FieldType, string> = {
   payment: "پرداخت (ثبت در صندوق)",
   product: "کالا از انبار (کم شدن موجودی)",
   appointment: "نوبت بعدی (ثبت در نوبت‌ها)",
+  expense: "هزینه (ثبت در حسابداری)",
   signature: "امضا (رضایت‌نامه)",
   formula: "فرمول (محاسبهٔ خودکار)",
   table: "جدول (چند ردیف)",
@@ -120,7 +124,10 @@ export const PAYMENT_METHOD_LABELS: Record<string, string> = { cash: "نقد", c
 
 export interface LinkedService { id: number; name?: string; price?: number | null }
 export interface LinkedPayment { amount: number; method: string; paymentId?: number; appointmentId?: number; record?: boolean }
-export interface LinkedProduct { id: number; qty: number; name?: string; unit?: string | null }
+export interface LinkedProduct { id: number; qty: number; name?: string; unit?: string | null; price?: number | null }
+export interface LinkedExpense { amount: number; category: string; expenseId?: number }
+export interface SmsTemplate { title: string; text: string }
+export interface SectionAftercare { enabled: boolean; days: number; text: string; patternCode: string }
 export interface LinkedAppointment {
   record?: boolean; date: string; time: string; serviceId: number | null; staffId: number | null;
   appointmentId?: number; code?: string | null; serviceName?: string; staffName?: string | null;
@@ -202,7 +209,13 @@ export function valueText(f: SectionField, v: unknown): string {
         .map((o) => [o.name ?? "", o.price != null ? `${faDigits(Number(o.price).toLocaleString("en-US"))} تومان` : ""].filter(Boolean).join(" — "))
         .join("، ");
     case "product":
-      return (Array.isArray(v) ? (v as LinkedProduct[]) : []).map((o) => `${o.name ?? ""} × ${faDigits(String(o.qty))}${o.unit ? ` ${o.unit}` : ""}`).join("، ");
+      return (Array.isArray(v) ? (v as LinkedProduct[]) : [])
+        .map((o) => `${o.name ?? ""} × ${faDigits(String(o.qty))}${o.unit ? ` ${o.unit}` : ""}${o.price != null ? ` (${faDigits((o.price * o.qty).toLocaleString("en-US"))} تومان)` : ""}`)
+        .join("، ");
+    case "expense": {
+      const o = v as LinkedExpense;
+      return `${faDigits(Number(o.amount ?? 0).toLocaleString("en-US"))} تومان${o.category ? ` — ${o.category}` : ""}${o.expenseId ? " (در حسابداری)" : ""}`;
+    }
     case "appointment": {
       const o = v as LinkedAppointment;
       if (!o.appointmentId) return "";

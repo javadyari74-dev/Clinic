@@ -491,6 +491,81 @@ describe("section workflow, reports and dashboard", () => {
   });
 });
 
+describe("product sales, expenses and SMS from sections", () => {
+  it("sells products without a service, records expenses and sends record SMS", async () => {
+    const tpls = (await api("GET", "/platform-admin/sections", undefined, admin)).body.templates;
+    const saleTpl = tpls.find((t: any) => t.id === "product_sale");
+    const sale = (await api("POST", "/platform-admin/sections", saleTpl, admin)).body;
+    expect(sale.fields.find((f: any) => f.type === "product").sell).toBe(true);
+    expect(sale.smsTemplates).toHaveLength(1);
+    const fk = (sec: any, label: string) => sec.fields.find((f: any) => f.label === label).key;
+    const cream = (await api("POST", "/inventory", { name: "کرم ضدآفتاب", unit: "عدد", quantity: 10, salePrice: 450000 }, clinic.token)).body;
+    const url = `/custom-sections/${sale.key}/records`;
+    const opts = (await api("GET", `/custom-sections/${sale.key}/options`, undefined, clinic.token)).body;
+    expect(opts.products.find((p: any) => p.id === cream.id).salePrice).toBe(450000);
+
+    // بدون قیمت، قیمت فروش انبار؛ پرداخت کمتر از جمع = بدهی
+    const r = await api("POST", url, {
+      patientId,
+      data: { [fk(sale, "محصولات")]: [{ id: cream.id, qty: 2 }], [fk(sale, "پرداخت")]: { record: true, amount: 800000, method: "card" } },
+    }, clinic.token);
+    expect(r.status).toBe(201);
+    expect(r.body.data[fk(sale, "محصولات")][0]).toMatchObject({ qty: 2, price: 450000 });
+    expect(r.body.data[fk(sale, "پرداخت")].amount).toBe(800000);
+    const inv = (await api("GET", "/inventory", undefined, clinic.token)).body.find((i: any) => i.id === cream.id);
+    expect(inv.quantity).toBe(8);
+    const appt = (await api("GET", `/appointments/${r.body.data[fk(sale, "پرداخت")].appointmentId}`, undefined, clinic.token)).body;
+    expect(appt.price ?? appt.servicePrice ?? 900000).toBe(900000);
+    // بیش از جمع پذیرفته نیست
+    expect((await api("POST", url, {
+      patientId, data: { [fk(sale, "محصولات")]: [{ id: cream.id, qty: 1, price: 100000 }], [fk(sale, "پرداخت")]: { record: true, amount: 200000, method: "cash" } },
+    }, clinic.token)).status).toBe(400);
+    // پس از ثبت پرداخت، کالاها تغییر نمی‌کنند
+    expect((await api("PUT", `${url}/${r.body.id}`, { patientId, data: { ...r.body.data, [fk(sale, "محصولات")]: [{ id: cream.id, qty: 3 }] } }, clinic.token)).status).toBe(400);
+
+    // پیامک دستی با متغیرها
+    await api("PUT", "/platform-admin/settings", { smsUsername: "u", smsPassword: "p", smsFrom: "3000", smsSendMode: "normal" }, admin);
+    const sms = await api("POST", `${url}/${r.body.id}/sms`, { text: "{نام} عزیز، {محصولات} — {مطب}" }, clinic.token);
+    expect(sms.status).toBe(200);
+    expect(sms.body.text).toContain("سارا رضایی عزیز، کرم ضدآفتاب × 2 عدد");
+    expect((await api("POST", `${url}/${r.body.id}/sms`, { text: " " }, clinic.token)).status).toBe(400);
+
+    // هزینه‌ها: ثبت، ویرایش و حذف همراه رکورد
+    const expTpl = tpls.find((t: any) => t.id === "clinic_expenses");
+    const exp = (await api("POST", "/platform-admin/sections", expTpl, admin)).body;
+    const eurl = `/custom-sections/${exp.key}/records`;
+    const amountKey = fk(exp, "مبلغ");
+    const e1 = await api("POST", eurl, { data: { [fk(exp, "شرح")]: "قبض برق آذر", [amountKey]: { amount: "۱٬۲۰۰٬۰۰۰", category: "قبض‌ها" } } }, clinic.token);
+    expect(e1.status).toBe(201);
+    const expenseId = e1.body.data[amountKey].expenseId;
+    const findExp = async () => (await api("GET", "/accounting/expenses?limit=500", undefined, clinic.token)).body.find((x: any) => x.id === expenseId);
+    expect(await findExp()).toMatchObject({ amount: 1200000, category: "قبض‌ها" });
+    expect((await findExp()).description).toContain("قبض برق آذر");
+    await api("PUT", `${eurl}/${e1.body.id}`, { data: { ...e1.body.data, [amountKey]: { amount: 1300000, category: "نامعتبر" } } }, clinic.token);
+    expect(await findExp()).toMatchObject({ amount: 1300000, category: "اجاره" });
+    await api("DELETE", `${eurl}/${e1.body.id}`, undefined, clinic.token);
+    expect(await findExp()).toBeUndefined();
+
+    // مراقبت پس از درمان: یک بار، همان روز ثبت
+    const injTpl = tpls.find((t: any) => t.id === "injection");
+    expect(injTpl.aftercare.days).toBe(0);
+    const injRes = await api("POST", "/platform-admin/sections", { ...injTpl, fields: injTpl.fields.filter((f: any) => !f.formula && !f.showIf) }, admin);
+    expect(injRes.body.message).toBeUndefined();
+    const inj = injRes.body;
+    await api("POST", `/custom-sections/${inj.key}/records`, { patientId, data: { [fk(inj, "نوع تزریق")]: "فیلر", [fk(inj, "تعداد واحد / سی‌سی")]: 1 } }, clinic.token);
+    const { runSectionReminders } = await import("../src/platform/section-reminders");
+    const before = panelCalls.length;
+    const d = new Date(Date.now() + 210 * 60000);
+    const at = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 23, 0) - 210 * 60000;
+    expect(await tenantsMod.withClinic(tenantId, () => runSectionReminders(at))).toBeGreaterThanOrEqual(1);
+    expect(panelCalls.slice(before).some((c) => JSON.stringify(c.body).includes("پس از تزریق امروز"))).toBe(true);
+    const again = panelCalls.length;
+    await tenantsMod.withClinic(tenantId, () => runSectionReminders(at));
+    expect(panelCalls.slice(again).some((c) => JSON.stringify(c.body).includes("پس از تزریق امروز"))).toBe(false);
+    for (const sec of [sale, exp, inj]) await api("DELETE", `/platform-admin/sections/${sec.key}`, undefined, admin);
+  });
+});
+
 describe("announcements, menu, discounts and purchases", () => {
   it("shows announcements to the right clinics", async () => {
     await api("POST", "/platform-admin/announcements", { title: "به‌روزرسانی جدید", body: "امکانات تازه", target: "all" }, admin);

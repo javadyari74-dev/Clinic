@@ -18,7 +18,7 @@ import { cn } from "@/lib/utils";
 import { navItems } from "@/components/layout";
 import {
   FIELD_TYPE_LABELS, SECTION_ICON_MAP, STATUS_COLOR_NAMES, TABLE_COLUMN_LABELS, sectionIcon, statusStyle,
-  type SectionWorkflow, type WorkflowStatus,
+  type SectionWorkflow, type WorkflowStatus, type SmsTemplate, type SectionAftercare,
   type FieldType, type PatientLink, type SectionField, type ShowIfOp, type TableColumn, type TableColumnType,
 } from "@/lib/custom-sections";
 import { NUMERIC_TYPES, formulaFromLabels, formulaToLabels, randomColumnKey, randomFieldKey } from "@/lib/section-logic";
@@ -41,6 +41,8 @@ interface AdminSection {
   active: boolean;
   workflow?: SectionWorkflow | null;
   dashboard?: boolean;
+  smsTemplates?: SmsTemplate[];
+  aftercare?: SectionAftercare | null;
 }
 
 interface Template {
@@ -52,6 +54,8 @@ interface Template {
   fields: Partial<SectionField>[];
   workflow?: { statuses: { label: string; color: string }[]; assign: boolean };
   dashboard?: boolean;
+  smsTemplates?: SmsTemplate[];
+  aftercare?: SectionAftercare;
 }
 
 interface PlanOption { key: string; name: string; isFree: boolean; priceToman: number; durationDays: number }
@@ -98,6 +102,8 @@ function fromTemplate(t: Template): Draft {
     patientLink: t.patientLink,
     workflow: t.workflow ? { assign: t.workflow.assign, statuses: t.workflow.statuses.map((x) => ({ ...x, key: "" })) } : null,
     dashboard: Boolean(t.dashboard),
+    smsTemplates: t.smsTemplates ?? [],
+    aftercare: t.aftercare ?? null,
     fields: linkTemplateRefs(t.fields.map((f, i) => ({
       ...blankField(f.type ?? "text"),
       ...f,
@@ -426,6 +432,14 @@ function SectionEditor({
                 <p className="text-[11px] text-muted-foreground">بخش‌های وصل به بیمار در پروندهٔ هر بیمار هم دیده می‌شوند و می‌توانند پیامک یادآوری بفرستند.</p>
               </div>
               <WorkflowEditor value={d.workflow ?? null} onChange={(workflow) => setD({ ...d, workflow })} />
+              {d.patientLink !== "none" && (
+                <SmsSettingsEditor
+                  templates={d.smsTemplates ?? []}
+                  aftercare={d.aftercare ?? null}
+                  labels={d.fields.filter((f) => !["photo", "signature", "info", "table", "bodymap"].includes(f.type)).map((f) => f.label).filter(Boolean)}
+                  onChange={(p) => setD({ ...d, ...p })}
+                />
+              )}
               <label className="flex items-center gap-2 text-sm">
                 <Switch checked={Boolean(d.dashboard)} onCheckedChange={(on) => setD({ ...d, dashboard: on })} /> کارت خلاصه در داشبورد مطب (تعداد این ماه و هر وضعیت)
               </label>
@@ -559,7 +573,7 @@ function FieldEditor({
 }) {
   const [optionsText, setOptionsText] = useState(f.options.join("\n"));
   useEffect(() => setOptionsText(f.options.join("\n")), [f.type]); // eslint-disable-line react-hooks/exhaustive-deps
-  const hasOptions = f.type === "select" || f.type === "multiselect";
+  const hasOptions = f.type === "select" || f.type === "multiselect" || f.type === "expense";
   return (
     <div className="rounded-xl border bg-card">
       <div className="flex items-center gap-2 p-2">
@@ -602,7 +616,7 @@ function FieldEditor({
           </div>
           {hasOptions && (
             <div className="space-y-1">
-              <Label className="text-xs">گزینه‌ها (هر خط یک گزینه)</Label>
+              <Label className="text-xs">{f.type === "expense" ? "دسته‌های هزینه (هر خط یکی؛ خالی = نام همین فیلد)" : "گزینه‌ها (هر خط یک گزینه)"}</Label>
               <Textarea
                 rows={4}
                 value={optionsText}
@@ -652,6 +666,17 @@ function FieldEditor({
               <label className="flex items-center gap-2 text-xs"><Switch checked={Boolean(f.multiple)} onCheckedChange={(on) => onChange({ multiple: on })} /> چند خدمت در یک رکورد (جمع مبلغ خودکار)</label>
               <p className="text-[11px] text-muted-foreground">فهرست خدمات و قیمت‌ها از صفحهٔ «خدمات» همان مطب خوانده می‌شود؛ قیمت در فرم قابل تغییر است.</p>
             </div>
+          )}
+          {f.type === "product" && (
+            <label className="flex items-center gap-2 rounded-lg bg-muted/60 p-2 text-xs">
+              <Switch checked={Boolean(f.sell)} onCheckedChange={(on) => onChange({ sell: on })} />
+              فروش به مراجع با قیمت (قیمت فروش انبار، قابل تغییر؛ در «پرداخت» حساب می‌شود و بدون خدمت هم ثبت می‌شود)
+            </label>
+          )}
+          {f.type === "expense" && (
+            <p className="rounded-lg bg-primary/10 p-2 text-[11px]">
+              مبلغ و دسته با ذخیره در «هزینه‌های» حسابداری ثبت می‌شود و در سود و زیان می‌آید؛ با ویرایش رکورد به‌روز و با حذف رکورد پاک می‌شود. ثبت آن دسترسی «حسابداری» لازم دارد.
+            </p>
           )}
           {f.type === "product" && (
             <p className="rounded-lg bg-muted/60 p-2 text-[11px] text-muted-foreground">
@@ -764,13 +789,63 @@ function FormPreview({ draft }: { draft: Draft }) {
             <div className="grid h-20 place-items-center rounded-xl border bg-white text-[11px] text-muted-foreground">{f.map === "body" ? "تصویر بدن" : "تصویر صورت"} — نقطه‌گذاری</div>
           ) : (
             <div className="flex h-9 items-center rounded-md border bg-background px-3 text-xs text-muted-foreground">
-              {f.type === "select" ? f.options[0] ?? "انتخاب" : f.type === "date" ? "۱۴۰۵/۰۱/۰۱" : f.type === "service" ? (f.multiple ? "＋ افزودن خدمت — جمع مبلغ" : "انتخاب خدمت — قیمت") : f.type === "product" ? "＋ افزودن کالا از انبار" : f.type === "appointment" ? "☐ ثبت نوبت بعدی — تاریخ و ساعت" : f.type === "staff" ? "انتخاب کارمند / پزشک" : f.type === "payment" ? "☐ همین الان در صندوق ثبت شود" : f.type === "formula" ? `= محاسبهٔ خودکار ${f.unit}` : f.unit || ""}
+              {f.type === "select" ? f.options[0] ?? "انتخاب" : f.type === "date" ? "۱۴۰۵/۰۱/۰۱" : f.type === "service" ? (f.multiple ? "＋ افزودن خدمت — جمع مبلغ" : "انتخاب خدمت — قیمت") : f.type === "product" ? "＋ افزودن کالا از انبار" : f.type === "appointment" ? "☐ ثبت نوبت بعدی — تاریخ و ساعت" : f.type === "staff" ? "انتخاب کارمند / پزشک" : f.type === "payment" ? "☐ همین الان در صندوق ثبت شود" : f.type === "expense" ? "مبلغ هزینه — دسته" : f.type === "formula" ? `= محاسبهٔ خودکار ${f.unit}` : f.unit || ""}
             </div>
           )}
           {f.showIf && <p className="text-[10px] text-primary">نمایش شرطی</p>}
           {f.help && <p className="text-[11px] text-muted-foreground">{f.help}</p>}
         </div>
       ))}
+    </div>
+  );
+}
+
+function SmsSettingsEditor({
+  templates, aftercare, labels, onChange,
+}: {
+  templates: SmsTemplate[];
+  aftercare: SectionAftercare | null;
+  labels: string[];
+  onChange: (p: { smsTemplates?: SmsTemplate[]; aftercare?: SectionAftercare | null }) => void;
+}) {
+  const setT = (i: number, p: Partial<SmsTemplate>) => onChange({ smsTemplates: templates.map((t, j) => (j === i ? { ...t, ...p } : t)) });
+  const vars = ["نام", "مطب", ...labels];
+  return (
+    <div className="space-y-3 rounded-xl border p-3">
+      <div className="text-sm font-medium">پیامک به بیمار</div>
+      <label className="flex items-center gap-2 text-sm">
+        <Switch checked={Boolean(aftercare)} onCheckedChange={(on) => onChange({ aftercare: on ? { enabled: true, days: 1, text: "{نام} عزیز، ", patternCode: "" } : null })} />
+        پیامک خودکار مراقبت پس از درمان
+      </label>
+      {aftercare && (
+        <div className="space-y-2 rounded-lg bg-muted/50 p-2">
+          <div className="flex items-center gap-2 text-xs">
+            <Input className="h-8 w-16 text-center" inputMode="numeric" value={toPersianDigits(String(aftercare.days))}
+              onChange={(e) => onChange({ aftercare: { ...aftercare, days: Math.min(60, Number(e.target.value.replace(/[۰-۹]/g, (x) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(x))).replace(/\D/g, "")) || 0) } })} />
+            <span>روز بعد از ثبت (۰ = همان روز)، از ساعت ارسال خودکار پیامک‌های مطب</span>
+          </div>
+          <Textarea rows={3} value={aftercare.text} maxLength={500} onChange={(e) => onChange({ aftercare: { ...aftercare, text: e.target.value } })} />
+          <Input className="h-8" dir="ltr" placeholder="کد پترن (اگر ارسال خدماتی است)" value={aftercare.patternCode} onChange={(e) => onChange({ aftercare: { ...aftercare, patternCode: e.target.value } })} />
+        </div>
+      )}
+      <div className="space-y-2">
+        <div className="text-xs text-muted-foreground">متن‌های آماده برای دکمهٔ «پیامک» روی هر رکورد:</div>
+        {templates.map((t, i) => (
+          <div key={i} className="space-y-1 rounded-lg bg-muted/50 p-2">
+            <div className="flex gap-2">
+              <Input className="h-8" placeholder="عنوان" value={t.title} maxLength={40} onChange={(e) => setT(i, { title: e.target.value })} />
+              <button type="button" onClick={() => onChange({ smsTemplates: templates.filter((_, j) => j !== i) })} className="rounded p-1 text-destructive hover:bg-destructive/10" aria-label="حذف متن">
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <Textarea rows={2} value={t.text} maxLength={500} onChange={(e) => setT(i, { text: e.target.value })} />
+          </div>
+        ))}
+        <Button type="button" size="sm" variant="outline" disabled={templates.length >= 10} onClick={() => onChange({ smsTemplates: [...templates, { title: "", text: "{نام} عزیز، " }] })}>
+          <Plus className="h-4 w-4" /> متن آماده
+        </Button>
+      </div>
+      <p className="text-[11px] text-muted-foreground">متغیرها: {vars.map((v) => `{${v}}`).join("  ")}</p>
     </div>
   );
 }

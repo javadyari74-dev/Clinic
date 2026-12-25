@@ -6,9 +6,9 @@ import path from "node:path";
 import crypto from "node:crypto";
 import express, { Router, type IRouter, type Request, type Response } from "express";
 import { and, desc, eq, gte, inArray, like, lte, or, sql } from "drizzle-orm";
-import { appointmentsTable, currentDbPath, currentTenantId, customRecordsTable, db, inventoryTable, patientsTable, servicesTable, staffTable } from "@workspace/db";
+import { appointmentsTable, currentDbPath, currentTenantId, customRecordsTable, db, expensesTable, inventoryTable, patientsTable, servicesTable, staffTable } from "@workspace/db";
 import { logActivity } from "../lib/activity";
-import { fireAppointmentSms } from "../lib/sms";
+import { fireAppointmentSms, renderTemplate, sendSms } from "../lib/sms";
 import { tehranInstant, tehranParts } from "../lib/tehran-time";
 import { gregorianToJalali } from "../lib/shamsi";
 import { effectivePlan } from "./plans";
@@ -30,6 +30,7 @@ import {
   type CustomSection,
 } from "./sections";
 import { getTenant } from "./tenants";
+import { recordSmsVars } from "./section-reminders";
 
 const router: IRouter = Router();
 
@@ -140,7 +141,24 @@ async function checkPatient(section: CustomSection, raw: unknown): Promise<numbe
 class SaveError extends Error {}
 
 type Svc = { id: number; name: string; price: number };
-type Product = { id: number; name: string; unit: string | null; qty: number };
+type Product = { id: number; name: string; unit: string | null; qty: number; price?: number | null };
+type LinkedExpense = { amount: number; category: string; expenseId: number };
+
+/** Products sold in this record (with price), as one line of the payment. */
+function soldProducts(section: CustomSection, data: Record<string, unknown>): Product[] {
+  const f = section.fields.find((x) => x.type === "product");
+  return f?.sell ? asArray<Product>(data[f.key]).filter((p) => (p.price ?? 0) > 0) : [];
+}
+
+const SALE_SERVICE = "فروش محصول";
+/** Payments need an appointment with a service; product sales use a hidden «فروش محصول» service. */
+async function saleService(): Promise<{ id: number; name: string }> {
+  const found = await db.select({ id: servicesTable.id, name: servicesTable.name }).from(servicesTable).where(eq(servicesTable.name, SALE_SERVICE)).get();
+  if (found) return found;
+  const [row] = await db.insert(servicesTable).values({ name: SALE_SERVICE, category: "فروش", price: 0, isActive: false, description: "برای فروش محصول از بخش‌های ویژه" })
+    .returning({ id: servicesTable.id, name: servicesTable.name });
+  return row;
+}
 type LinkedPayment = {
   amount: number; method: string; paymentId: number; appointmentId: number; paidAt: number;
   paymentIds?: number[]; appointmentIds?: number[];
@@ -251,10 +269,13 @@ async function resolveLinks(
     if (f.type === "product") {
       const out: Product[] = [];
       for (const it of asArray<{ id: number; qty: number }>(v)) {
-        const item = await db.select({ id: inventoryTable.id, name: inventoryTable.name, unit: inventoryTable.unit }).from(inventoryTable).where(eq(inventoryTable.id, Number(it.id))).get();
+        const item = await db.select({ id: inventoryTable.id, name: inventoryTable.name, unit: inventoryTable.unit, salePrice: inventoryTable.salePrice }).from(inventoryTable).where(eq(inventoryTable.id, Number(it.id))).get();
         const old = productsOf(section, oldData).find((p) => p.id === Number(it.id));
         if (!item && !old) throw new SaveError(`«${f.label}»: کالا در انبار پیدا نشد`);
-        out.push({ id: Number(it.id), name: item?.name ?? old!.name, unit: item?.unit ?? old?.unit ?? null, qty: it.qty });
+        const p: Product = { id: Number(it.id), name: item?.name ?? old!.name, unit: item?.unit ?? old?.unit ?? null, qty: it.qty };
+        // فروش: قیمت واحد واردشده، وگرنه قیمت فروش همان کالا در انبار
+        if (f.sell) p.price = (it as { price?: number | null }).price ?? old?.price ?? item?.salePrice ?? 0;
+        out.push(p);
       }
       data[f.key] = out;
     }
@@ -278,6 +299,10 @@ async function resolveLinks(
   if (payField) {
     const old = oldData[payField.key] as LinkedPayment | undefined;
     const want = data[payField.key] as { record?: boolean; amount: number; method: string } | undefined;
+    // فروش محصول با پرداخت ثبت‌شده: تغییر کالاها پس از ثبت در صندوق مجاز نیست
+    if (old?.paymentId && JSON.stringify(soldProducts(section, oldData).map((p) => [p.id, p.qty, p.price])) !== JSON.stringify(soldProducts(section, data).map((p) => [p.id, p.qty, p.price]))) {
+      throw new SaveError("پرداخت این فروش در صندوق ثبت شده؛ کالاها و قیمت‌ها دیگر تغییر نمی‌کنند");
+    }
     if (old?.paymentId) {
       data[payField.key] = old; // already in صندوق: kept as it was
     } else if (!want?.record) {
@@ -286,9 +311,14 @@ async function resolveLinks(
       if (!user || !userHasPermission(user, "payments")) throw new SaveError("برای ثبت پرداخت در صندوق، دسترسی «صندوق» لازم است");
       if (!patientId) throw new SaveError("برای ثبت پرداخت، بیمار را انتخاب کنید");
       const services = chosenServices(section, data);
-      if (services.length === 0) throw new SaveError("برای ثبت پرداخت، خدمت را انتخاب کنید");
+      const sold = soldProducts(section, data);
+      if (sold.length) {
+        const svc = await saleService();
+        services.push({ id: svc.id, name: `${SALE_SERVICE}: ${sold.map((p) => `${p.name}×${p.qty}`).join("، ")}`.slice(0, 200), price: sold.reduce((a, p) => a + p.qty * (p.price ?? 0), 0) });
+      }
+      if (services.length === 0) throw new SaveError("برای ثبت پرداخت، خدمت یا محصول را انتخاب کنید");
       const total = services.reduce((a, x) => a + x.price, 0);
-      if (want.amount > total) throw new SaveError("مبلغ پرداخت از جمع قیمت خدمات بیشتر است");
+      if (want.amount > total) throw new SaveError("مبلغ پرداخت از جمع قیمت خدمات و محصولات بیشتر است");
       const staffField = section.fields.find((f) => f.type === "staff" && data[f.key]);
       const staffId = staffField ? (data[staffField.key] as { id: number }).id : null;
       const patient = await db.select({ name: patientsTable.name }).from(patientsTable).where(eq(patientsTable.id, patientId)).get();
@@ -325,6 +355,40 @@ async function resolveLinks(
         },
         undo: async () => {},
       };
+    }
+  }
+
+  // ── هزینه‌های حسابداری ──
+  const expField = section.fields.find((f) => f.type === "expense");
+  if (expField) {
+    const old = oldData[expField.key] as LinkedExpense | undefined;
+    const want = data[expField.key] as { amount: number; category: string } | undefined;
+    const changed = (old?.amount ?? 0) !== (want?.amount ?? 0) || (old?.category ?? "") !== (want?.category ?? "");
+    if (!changed) {
+      if (old) data[expField.key] = old;
+    } else {
+      if (!user || !userHasPermission(user, "accounting")) throw new SaveError("برای ثبت هزینه در حسابداری، دسترسی «حسابداری» لازم است");
+      const firstText = section.fields.find((f) => f.type === "text" && typeof data[f.key] === "string");
+      const description = `${section.name}${firstText ? ` — ${String(data[firstText.key]).slice(0, 120)}` : ""}`;
+      let createdId: number | null = null;
+      steps.push({
+        run: async () => {
+          if (old?.expenseId && want) {
+            await db.update(expensesTable).set({ amount: want.amount, category: want.category, description }).where(eq(expensesTable.id, old.expenseId));
+            data[expField.key] = { ...want, expenseId: old.expenseId } satisfies LinkedExpense;
+          } else if (want) {
+            const [row] = await db.insert(expensesTable).values({ category: want.category, amount: want.amount, description, date: Math.floor(Date.now() / 1000) }).returning({ id: expensesTable.id });
+            createdId = row.id;
+            data[expField.key] = { ...want, expenseId: row.id } satisfies LinkedExpense;
+          } else if (old?.expenseId) {
+            await db.delete(expensesTable).where(eq(expensesTable.id, old.expenseId));
+          }
+        },
+        undo: async () => {
+          if (createdId) await db.delete(expensesTable).where(eq(expensesTable.id, createdId));
+          else if (old?.expenseId && want) await db.update(expensesTable).set({ amount: old.amount, category: old.category }).where(eq(expensesTable.id, old.expenseId));
+        },
+      });
     }
   }
 
@@ -418,7 +482,7 @@ router.get("/custom-sections/:key/options", async (req, res) => {
     : [];
   const inventory = has("product") ? await hasFeature("inventory") : false;
   const products = inventory
-    ? await db.select({ id: inventoryTable.id, name: inventoryTable.name, unit: inventoryTable.unit, quantity: inventoryTable.quantity })
+    ? await db.select({ id: inventoryTable.id, name: inventoryTable.name, unit: inventoryTable.unit, quantity: inventoryTable.quantity, salePrice: inventoryTable.salePrice })
         .from(inventoryTable).where(eq(inventoryTable.isActive, true)).orderBy(inventoryTable.name).all()
     : [];
   const user = await currentAccess(req);
@@ -426,6 +490,8 @@ router.get("/custom-sections/:key/options", async (req, res) => {
     services, staff, products, inventory,
     canPay: !!user && userHasPermission(user, "payments"),
     canBook: !!user && userHasPermission(user, "appointments"),
+    canExpense: !!user && userHasPermission(user, "accounting"),
+    canSms: !!user && userHasPermission(user, "sms"),
   });
 });
 
@@ -447,6 +513,8 @@ router.get("/custom-sections", async (req, res) => {
       patientLink: s.patientLink,
       workflow: s.workflow,
       dashboard: s.dashboard,
+      smsTemplates: s.smsTemplates,
+      aftercare: Boolean(s.aftercare),
       locked: s.locked,
       allowed: !!user && userHasPermission(user, sectionPermission(s.key)),
     })),
@@ -633,6 +701,9 @@ router.delete("/custom-sections/:key/records/:id", async (req, res) => {
   } catch (err) {
     logger.warn({ err }, "Returning stock of a deleted record failed");
   }
+  const expField = section.fields.find((f) => f.type === "expense");
+  const exp = expField ? (JSON.parse(old.data)[expField.key] as LinkedExpense | undefined) : undefined;
+  if (exp?.expenseId) await db.delete(expensesTable).where(eq(expensesTable.id, exp.expenseId));
   await db.delete(customRecordsTable).where(eq(customRecordsTable.id, old.id));
   try {
     removeFiles(photosIn(section, JSON.parse(old.data)));
@@ -640,6 +711,29 @@ router.delete("/custom-sections/:key/records/:id", async (req, res) => {
     /* empty */
   }
   res.status(204).end();
+});
+
+// پیامک دستی به بیمارِ یک رکورد (با متن آماده یا دلخواه)
+router.post("/custom-sections/:key/records/:id/sms", async (req, res) => {
+  const section = await openSection(req, res);
+  if (!section) return;
+  const user = await currentAccess(req);
+  if (!user || !userHasPermission(user, "sms")) return void res.status(403).json({ message: "برای فرستادن پیامک، دسترسی «پیامک» لازم است" });
+  const row = await db.select().from(customRecordsTable)
+    .where(and(eq(customRecordsTable.id, Number(req.params.id)), eq(customRecordsTable.sectionKey, section.key))).get();
+  if (!row) return void res.status(404).json({ message: "پیدا نشد" });
+  if (!row.patientId) return void res.status(400).json({ message: "این رکورد بیمار ندارد" });
+  const p = await db.select({ id: patientsTable.id, name: patientsTable.name, phone: patientsTable.phone }).from(patientsTable).where(eq(patientsTable.id, row.patientId)).get();
+  if (!p?.phone) return void res.status(400).json({ message: "شمارهٔ موبایل بیمار ثبت نشده است" });
+  const raw = String(req.body?.text ?? "").trim().slice(0, 500);
+  if (!raw) return void res.status(400).json({ message: "متن پیامک خالی است" });
+  const tenantId = currentTenantId();
+  const tenant = tenantId === null ? undefined : await getTenant(tenantId);
+  const text = renderTemplate(raw, recordSmsVars(section, JSON.parse(row.data), p.name, tenant?.name ?? ""));
+  const result = await sendSms({ to: p.phone, text, eventType: "manual", recipientName: p.name, patientId: p.id });
+  if (!result.ok) return void res.status(400).json({ message: result.error ?? "پیامک فرستاده نشد" });
+  await logActivity("create", "sms", p.id, `پیامک از بخش «${section.name}» برای "${p.name}" فرستاده شد`);
+  res.json({ ok: true, text });
 });
 
 // خروجی اکسل (CSV با BOM تا اکسل فارسی را درست نشان دهد)
