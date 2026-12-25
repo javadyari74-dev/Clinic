@@ -47,7 +47,7 @@ export function PageHeader({
             // دکمه‌ها روی گرادیان: سفید و قرصی
             "[&_button]:rounded-full [&_button]:border-white/0 [&_button]:bg-white [&_button]:text-primary [&_button]:font-bold",
             "[&_button]:shadow-[0_6px_18px_-6px_rgba(0,0,0,0.3)] [&_button:hover]:bg-white/90",
-            "[&_input]:bg-white [&_input]:text-foreground [&_input]:border-white/0",
+            "[&_input]:bg-card [&_input]:text-foreground [&_input]:border-white/0",
           )}
         >
           {actions}

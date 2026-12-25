@@ -337,7 +337,7 @@ export function GlobalSearch() {
             onChange={e => { setQuery(e.target.value); setOpen(e.target.value.length >= 2); }}
             onFocus={() => { if (query.length >= 2) setOpen(true); }}
             placeholder="جستجوی مراجع — نام، شماره پرونده یا تماس..."
-            className="pr-9 pl-4 h-10 bg-white/90 border-border/60 text-sm"
+            className="pr-9 pl-4 h-10 bg-card/90 border-border/60 text-sm"
           />
           {query && (
             <button
@@ -353,7 +353,7 @@ export function GlobalSearch() {
         {open && debouncedQuery.length >= 2 && (
           <div
             ref={dropdownRef}
-            className="absolute top-full mt-1 right-0 left-0 z-50 bg-white rounded-lg border shadow-lg overflow-hidden"
+            className="absolute top-full mt-1 right-0 left-0 z-50 bg-popover text-popover-foreground rounded-lg border shadow-lg overflow-hidden"
           >
             {!patients?.data.length ? (
               <div className="px-4 py-6 text-center text-sm text-muted-foreground">

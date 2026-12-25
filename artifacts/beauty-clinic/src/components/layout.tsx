@@ -37,6 +37,7 @@ import { customFetch } from "@workspace/api-client-react";
 import { cn } from "@/lib/utils";
 import { formatShamsiDate, toPersianDigits } from "@/lib/format";
 import { Button } from "@/components/ui/button";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { useState, useEffect } from "react";
 import { GlobalSearch } from "./global-search";
@@ -433,6 +434,7 @@ export function Layout({ children }: { children: ReactNode }) {
           <div className="flex-1">
             <GlobalSearch />
           </div>
+          <ThemeToggle />
           <Link href="/">
             <Button variant="ghost" size="icon" className="flex-shrink-0" title="داشبورد">
               <Home className="h-5 w-5" />

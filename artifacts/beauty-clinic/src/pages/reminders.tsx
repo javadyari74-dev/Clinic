@@ -451,7 +451,7 @@ export default function Reminders() {
                 </div>
                 <div className="space-y-1.5">
                   {urgent.map(r => (
-                    <div key={r.id} className="flex items-center justify-between text-sm bg-white rounded-lg px-3 py-2 border border-amber-200">
+                    <div key={r.id} className="flex items-center justify-between text-sm bg-card rounded-lg px-3 py-2 border border-amber-200">
                       <span className="font-medium truncate flex-1">{r.title}</span>
                       <span className="text-amber-700 text-xs mr-3 flex-shrink-0">{formatShamsiDate(r.dueAt)}</span>
                     </div>

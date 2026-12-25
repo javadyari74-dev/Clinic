@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @plugin "@tailwindcss/typography";
+@import "./styles/dark-tints.css";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -182,43 +183,44 @@
   --elevate-1: rgba(255,255,255, .04);
   --elevate-2: rgba(255,255,255, .09);
 
-  --background: 0 0% 8%;
-  --foreground: 0 0% 95%;
+  /* تیره با ته‌رنگ شرابی مطب */
+  --background: 340 22% 7%;   /* #160d10 */
+  --foreground: 340 10% 94%;
 
-  --border: 0 0% 18%;
-  --input: 0 0% 20%;
-  --ring: 335 77% 42%;
+  --border: 340 14% 19%;
+  --input: 340 14% 23%;
+  --ring: 335 80% 58%;
 
-  --card: 0 0% 12%;
-  --card-foreground: 0 0% 95%;
-  --card-border: 0 0% 18%;
+  --card: 340 18% 11%;
+  --card-foreground: 340 10% 94%;
+  --card-border: 340 14% 18%;
 
-  --sidebar: 0 63% 20%;
+  --sidebar: 0 50% 14%;
   --sidebar-foreground: 0 0% 100%;
-  --sidebar-border: 0 63% 15%;
-  --sidebar-primary: 335 77% 42%;
+  --sidebar-border: 0 50% 11%;
+  --sidebar-primary: 335 77% 48%;
   --sidebar-primary-foreground: 0 0% 100%;
-  --sidebar-accent: 0 63% 28%;
+  --sidebar-accent: 0 45% 22%;
   --sidebar-accent-foreground: 0 0% 100%;
-  --sidebar-ring: 335 77% 42%;
+  --sidebar-ring: 335 77% 48%;
 
-  --popover: 0 0% 12%;
-  --popover-foreground: 0 0% 95%;
-  --popover-border: 0 0% 18%;
+  --popover: 340 18% 12%;
+  --popover-foreground: 340 10% 94%;
+  --popover-border: 340 14% 22%;
 
-  --primary: 335 77% 42%;
+  --primary: 335 74% 50%;
   --primary-foreground: 0 0% 100%;
 
-  --secondary: 0 0% 18%;
-  --secondary-foreground: 0 0% 95%;
+  --secondary: 340 16% 18%;
+  --secondary-foreground: 340 30% 90%;
 
-  --muted: 0 0% 15%;
-  --muted-foreground: 0 0% 65%;
+  --muted: 340 15% 15%;
+  --muted-foreground: 340 8% 66%;
 
-  --accent: 0 0% 18%;
-  --accent-foreground: 0 0% 95%;
+  --accent: 340 18% 19%;
+  --accent-foreground: 340 30% 92%;
 
-  --destructive: 0 84% 60%;
+  --destructive: 0 72% 55%;
   --destructive-foreground: 0 0% 100%;
 
   --chart-1: 335 77% 42%;

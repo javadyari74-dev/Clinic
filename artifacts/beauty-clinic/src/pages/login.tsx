@@ -9,6 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
 import { Sparkles, Eye, EyeOff, Smartphone, Users, Gift, Crown, UserRound, Zap, ArrowRight, Building2 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { ThemeToggle } from "@/components/theme-toggle";
 
 const CLINIC_CODE_KEY = "clinic_code";
 /** The login tab this device used last (password login: open on that tab next time) */
@@ -487,6 +488,7 @@ function Shell({ title, subtitle, children }: { title: string; subtitle: string;
     <div className="relative min-h-screen overflow-hidden flex items-center justify-center bg-background" dir="rtl">
       <div aria-hidden className="pointer-events-none absolute -top-40 -right-40 h-[32rem] w-[32rem] rounded-full bg-gradient-to-bl from-[#7f1d1d] via-[#be185d] to-[#ec4899] opacity-90 blur-[2px]" />
       <div aria-hidden className="pointer-events-none absolute -bottom-32 -left-24 h-80 w-80 rounded-full bg-gradient-to-tr from-[#be185d] to-[#f9a8d4] opacity-50" />
+      <ThemeToggle className="absolute left-3 top-3 z-10 rounded-full bg-card/70 backdrop-blur" />
       <div className="relative w-full max-w-sm px-4">
         <div className="flex flex-col items-center gap-3 mb-6">
           <div className="w-16 h-16 rounded-full bg-gradient-to-br from-[#be185d] to-[#7f1d1d] flex items-center justify-center shadow-[0_12px_30px_-10px_rgba(127,29,29,0.6)] ring-4 ring-white">
