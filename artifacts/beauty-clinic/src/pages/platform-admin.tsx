@@ -17,7 +17,7 @@ import { useToast } from "@/hooks/use-toast";
 import { fetchJson, FEATURE_LABELS } from "@/hooks/use-platform";
 import { formatShamsiDate, toPersianDigits } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { Building2, ChevronLeft, ChevronRight, Crown, LayoutGrid, LogOut, Megaphone, MessageSquare, Plus, Search, Settings, ShieldCheck, Trash2, Wallet } from "lucide-react";
+import { AlertTriangle, Building2, ChevronLeft, ChevronRight, Crown, LayoutGrid, LogOut, Megaphone, MessageSquare, Plus, Search, Settings, ShieldCheck, Trash2, Wallet } from "lucide-react";
 import { MenuTab, SectionsTab } from "./platform-admin-sections";
 import { AnnouncementsTab, BackupsCard, SalesTab } from "./platform-admin-business";
 
@@ -71,6 +71,9 @@ interface PlatformSettings {
   smsHasPassword: boolean;
   smsFrom: string;
   smsSendMode: "normal" | "pattern";
+  smsCreditAlertBelow: number;
+  smsCreditAlertPhone: string;
+  smsCredit: CreditStatus;
   patterns: Record<string, string>;
   paymentInfo: string;
 }
@@ -199,7 +202,7 @@ function TenantsTab({ api }: { api: Api }) {
   }, [q]);
   const stats = useQuery({
     queryKey: ["pa", "stats"],
-    queryFn: () => api.call<{ clinics: number; paidClinics: number; newThisWeek: number; activeThisWeek: number }>("/stats"),
+    queryFn: () => api.call<{ clinics: number; paidClinics: number; newThisWeek: number; activeThisWeek: number; smsCredit?: CreditStatus }>("/stats"),
   });
   const tenants = useQuery({
     queryKey: ["pa", "tenants", search],
@@ -211,6 +214,7 @@ function TenantsTab({ api }: { api: Api }) {
 
   return (
     <div className="flex h-full flex-col gap-3">
+      <CreditWarning credit={stats.data?.smsCredit} />
       <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
         <Stat label="کل مطب‌ها" value={stats.data?.clinics} />
         <Stat label="مشترک فعال" value={stats.data?.paidClinics} />
@@ -603,6 +607,78 @@ const SETTINGS_SECTIONS = [
   { key: "backup", label: "پشتیبان" },
 ] as const;
 
+interface CreditStatus { credit: number | null; checkedAt: number | null; error: string | null; threshold: number; low: boolean; alertedAt: number | null }
+
+const faNum = (n: number) => toPersianDigits(Math.floor(n).toLocaleString("en-US"));
+
+/** هشدار کمبود اعتبار پنل ملی‌پیامک در صفحهٔ اصلی پنل مدیریت */
+function CreditWarning({ credit }: { credit?: CreditStatus }) {
+  if (!credit?.low || credit.credit === null) return null;
+  return (
+    <div role="alert" className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+      <span>
+        اعتبار پنل ملی‌پیامک به <b>{faNum(credit.credit)}</b> رسیده است (کمتر از حد هشدار {faNum(credit.threshold)}). اگر تمام شود پیامک هیچ مطبی نمی‌رود؛ پنل را شارژ کنید.
+      </span>
+    </div>
+  );
+}
+
+function CreditCard({ api, s, busy, save }: { api: Api; s: PlatformSettings; busy: boolean; save: (body: Record<string, unknown>) => Promise<boolean> }) {
+  const qc = useQueryClient();
+  const { toast } = useToast();
+  const [below, setBelow] = useState(s.smsCreditAlertBelow ? String(s.smsCreditAlertBelow) : "");
+  const [phone, setPhone] = useState(s.smsCreditAlertPhone);
+  const [checking, setChecking] = useState(false);
+  const c = s.smsCredit;
+  async function checkNow() {
+    setChecking(true);
+    try {
+      const r = await api.call<CreditStatus>("/settings/check-credit", { method: "POST" });
+      qc.setQueryData<PlatformSettings>(["pa", "settings"], (old) => (old ? { ...old, smsCredit: r } : old));
+      if (r.error) toast({ title: "استعلام نشد", description: r.error, variant: "destructive" });
+    } catch (err) {
+      toast({ title: "استعلام نشد", description: err instanceof Error ? err.message : undefined, variant: "destructive" });
+    } finally {
+      setChecking(false);
+    }
+  }
+  return (
+    <div className="space-y-2 border-t pt-2">
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <div className="text-xs text-muted-foreground">اعتبار فعلی پنل</div>
+          <div className={cn("font-bold", c.low && "text-amber-700")}>
+            {c.credit !== null ? faNum(c.credit) : c.error ? <span className="text-xs font-normal text-destructive">{c.error}</span> : "—"}
+          </div>
+          {c.checkedAt ? <div className="text-[11px] text-muted-foreground">بررسی: {formatShamsiDate(c.checkedAt, true)}</div> : null}
+        </div>
+        <Button size="sm" variant="outline" disabled={checking} onClick={checkNow}>{checking ? "…" : "استعلام"}</Button>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <div className="space-y-1">
+          <Label className="text-xs">هشدار وقتی کمتر از</Label>
+          <Input inputMode="numeric" value={below} onChange={(e) => setBelow(e.target.value.replace(/[^\d۰-۹]/g, ""))} placeholder="مثلاً ۲۰۰۰۰" dir="ltr" />
+        </div>
+        <div className="space-y-1">
+          <Label className="text-xs">موبایل شما برای هشدار</Label>
+          <Input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="09…" dir="ltr" />
+        </div>
+      </div>
+      <p className="text-[11px] text-muted-foreground">
+        هر ساعت اعتبار بررسی می‌شود؛ اگر کمتر از این عدد شد، روزی یک پیامک هشدار به این شماره می‌رود و این‌جا هم هشدار نمایش داده می‌شود. عدد را با همان واحدی بنویسید که «اعتبار فعلی» نشان می‌دهد. خالی = خاموش.
+      </p>
+      <Button
+        size="sm"
+        disabled={busy}
+        onClick={() => save({ smsCreditAlertBelow: below.replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))) || "0", smsCreditAlertPhone: phone })}
+      >
+        ذخیرهٔ هشدار
+      </Button>
+    </div>
+  );
+}
+
 function SettingsTab({ api }: { api: Api }) {
   const { toast } = useToast();
   const qc = useQueryClient();
@@ -733,6 +809,7 @@ function SettingsTab({ api }: { api: Api }) {
           >
             ذخیرهٔ پنل
           </Button>
+          <CreditCard key={`${s.smsCreditAlertBelow}-${s.smsCreditAlertPhone}`} api={api} s={s} busy={busy} save={save} />
           <div className="flex gap-2 border-t pt-2">
             <Input value={testPhone} onChange={(e) => setTestPhone(e.target.value)} placeholder="شماره برای پیامک آزمایشی" dir="ltr" />
             <Button size="sm" variant="outline" disabled={busy || testPhone.length < 10} onClick={testSms}>ارسال آزمایشی</Button>

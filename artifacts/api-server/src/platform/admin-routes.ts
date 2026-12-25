@@ -9,7 +9,7 @@ import { logger } from "../lib/logger";
 import { SMS_SETTING_KEYS } from "../lib/sms";
 import { OWNER_REPORT_KEYS } from "../lib/owner-report";
 import { FEATURES, FEATURE_KEYS, deletePlan, effectivePlan, getPlan, listPlans, savePlan, type Plan } from "./plans";
-import { PLATFORM_SMS_KEYS, platformPanel, smsUsedThisMonth } from "./central-sms";
+import { CREDIT_KEYS, PLATFORM_SMS_KEYS, checkPanelCredit, creditStatus, platformPanel, smsUsedThisMonth } from "./central-sms";
 import { createTenant, getTenant, getTenantByOwnerPhone, withClinic, type TenantRow } from "./tenants";
 import { exec, getPlatformSetting, q, q1, setPlatformSetting } from "./store";
 import { normalizePhone, sendWithPanel } from "../lib/sms";
@@ -174,6 +174,7 @@ router.get("/platform-admin/stats", async (_req, res) => {
     paidClinics: Number(paid?.n ?? 0),
     newThisWeek: Number(week?.n ?? 0),
     activeThisWeek: Number(active?.n ?? 0),
+    smsCredit: await creditStatus(),
   });
 });
 
@@ -341,6 +342,9 @@ async function settingsResponse() {
     smsHasPassword: Boolean(await getPlatformSetting(PLATFORM_SMS_KEYS.password)),
     smsFrom: (await getPlatformSetting(PLATFORM_SMS_KEYS.from)) ?? "",
     smsSendMode: (await getPlatformSetting(PLATFORM_SMS_KEYS.sendMode)) === "pattern" ? "pattern" : "normal",
+    smsCreditAlertBelow: Number((await getPlatformSetting(CREDIT_KEYS.threshold)) ?? 0) || 0,
+    smsCreditAlertPhone: (await getPlatformSetting(CREDIT_KEYS.phone)) ?? "",
+    smsCredit: await creditStatus(),
     patterns,
   };
 }
@@ -365,6 +369,19 @@ router.put("/platform-admin/settings", async (req, res) => {
   if (b.smsPassword) await setPlatformSetting(PLATFORM_SMS_KEYS.password, String(b.smsPassword));
   if (b.smsFrom !== undefined) await setPlatformSetting(PLATFORM_SMS_KEYS.from, str(b.smsFrom) || null);
   if (b.smsSendMode !== undefined) await setPlatformSetting(PLATFORM_SMS_KEYS.sendMode, b.smsSendMode === "pattern" ? "pattern" : "normal");
+  if (b.smsCreditAlertBelow !== undefined) {
+    const digits = String(b.smsCreditAlertBelow).replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
+    const n = Math.round(Number(digits.replace(/[,٬\s]/g, "")) || 0);
+    if (n < 0) return void res.status(400).json({ message: "حد هشدار نامعتبر است" });
+    await setPlatformSetting(CREDIT_KEYS.threshold, n > 0 ? String(n) : null);
+    await setPlatformSetting(CREDIT_KEYS.alertedAt, null);
+  }
+  if (b.smsCreditAlertPhone !== undefined) {
+    const raw = str(b.smsCreditAlertPhone);
+    const phone = raw ? normalizePhone(raw) : null;
+    if (raw && !phone) return void res.status(400).json({ message: "شمارهٔ موبایل هشدار معتبر نیست" });
+    await setPlatformSetting(CREDIT_KEYS.phone, phone);
+  }
   if (b.patterns && typeof b.patterns === "object") {
     for (const [name, value] of Object.entries(b.patterns as Record<string, unknown>)) {
       const key = CENTRAL_PATTERN_KEYS[name];
@@ -372,6 +389,11 @@ router.put("/platform-admin/settings", async (req, res) => {
     }
   }
   res.json(await settingsResponse());
+});
+
+// استعلام فوری اعتبار پنل (بدون فرستادن پیامک هشدار)
+router.post("/platform-admin/settings/check-credit", async (_req, res) => {
+  res.json(await checkPanelCredit({ sendAlert: false }));
 });
 
 router.post("/platform-admin/settings/test-sms", async (req, res) => {

@@ -31,6 +31,7 @@ let store: typeof import("../src/platform/store");
 
 // پنل ملی‌پیامک جعلی: هر ارسال موفق است و ثبت می‌شود
 const panelCalls: { endpoint: string; body: Record<string, unknown> }[] = [];
+let creditValue = "100000";
 const realFetch = globalThis.fetch;
 
 beforeAll(async () => {
@@ -39,7 +40,8 @@ beforeAll(async () => {
     if (u.includes("payamak-panel.com")) {
       const endpoint = u.split("/").pop()!;
       panelCalls.push({ endpoint, body: JSON.parse(String(init?.body ?? "{}")) });
-      return new Response(JSON.stringify({ RetStatus: 1, Value: "12345678901234", StrRetStatus: "Ok" }), { status: 200 });
+      const Value = endpoint === "GetCredit" ? creditValue : "12345678901234";
+      return new Response(JSON.stringify({ RetStatus: 1, Value, StrRetStatus: "Ok" }), { status: 200 });
     }
     return realFetch(url, init);
   });
@@ -272,6 +274,70 @@ describe("central SMS panel", () => {
     await store.exec("UPDATE sms_usage SET sent = 300 WHERE tenant_id = ? AND month = ?", [a.id, central.currentMonth()]);
     const blocked = await api("POST", "/sms/send", { message: "سلام", patientIds: ids }, clinicA.token);
     expect(blocked.body.sent).toBe(0);
+  });
+
+  it("counts a long Persian message as several SMS and refuses it when the quota can't cover it", async () => {
+    const central = await import("../src/platform/central-sms");
+    const { smsParts } = await import("../src/lib/sms");
+    expect(smsParts("سلام")).toBe(1);
+    expect(smsParts("س".repeat(70))).toBe(1);
+    expect(smsParts("س".repeat(71))).toBe(2);
+    expect(smsParts("س".repeat(150))).toBe(3);
+    expect(smsParts("a".repeat(160))).toBe(1);
+    expect(smsParts("a".repeat(161))).toBe(2);
+
+    const a = (await store.q1<{ id: number }>("SELECT id FROM tenants WHERE code = ?", [clinicA.clinic.code]))!;
+    await store.exec("UPDATE sms_usage SET sent = 290 WHERE tenant_id = ? AND month = ?", [a.id, central.currentMonth()]);
+    const patients = await api("GET", "/patients", undefined, clinicA.token);
+    const ids = (Array.isArray(patients.body) ? patients.body : patients.body.data).map((x: any) => x.id);
+    const long = "پیام ".repeat(30); // ۱۵۰ نویسه = ۳ پیامک
+    expect((await api("POST", "/sms/send", { message: long, patientIds: ids }, clinicA.token)).body.sent).toBe(1);
+    expect(await central.smsUsedThisMonth(a.id)).toBe(293);
+
+    await store.exec("UPDATE sms_usage SET sent = 298 WHERE tenant_id = ? AND month = ?", [a.id, central.currentMonth()]);
+    const refused = await api("POST", "/sms/send", { message: long, patientIds: ids }, clinicA.token);
+    expect(refused.body.sent).toBe(0);
+    expect(JSON.stringify(refused.body)).toContain("بخشی");
+    // پیامک کوتاه هنوز جا دارد
+    expect((await api("POST", "/sms/send", { message: "سلام", patientIds: ids }, clinicA.token)).body.sent).toBe(1);
+    expect(await central.smsUsedThisMonth(a.id)).toBe(299);
+  });
+
+  it("texts the owner once a day while the panel credit is below the alert line", async () => {
+    const central = await import("../src/platform/central-sms");
+    const adminToken = (await api("POST", "/platform-admin/login", { username: "owner", password: "very-long-password" })).body.token;
+    expect((await api("PUT", "/platform-admin/settings", { smsCreditAlertPhone: "123" }, adminToken)).status).toBe(400);
+    const set = await api("PUT", "/platform-admin/settings", { smsCreditAlertBelow: "۱۰۰۰", smsCreditAlertPhone: "۰۹۱۲۷۷۷۸۸۸۸" }, adminToken);
+    expect(set.status).toBe(200);
+    expect(set.body.smsCreditAlertBelow).toBe(1000);
+    expect(set.body.smsCreditAlertPhone).toBe("09127778888");
+
+    const alerts = () => panelCalls.filter((c) => c.endpoint === "SendSMS" && c.body.to === "09127778888");
+    panelCalls.length = 0;
+    creditValue = "500";
+    // دکمهٔ «استعلام» پنل: فقط عدد را نشان می‌دهد، پیامک نمی‌فرستد
+    const checked = await api("POST", "/platform-admin/settings/check-credit", {}, adminToken);
+    expect(checked.body).toMatchObject({ credit: 500, low: true, threshold: 1000 });
+    expect(alerts()).toHaveLength(0);
+    expect((await api("GET", "/platform-admin/stats", undefined, adminToken)).body.smsCredit.low).toBe(true);
+
+    const now = Math.floor(Date.now() / 1000);
+    await central.checkPanelCredit({ nowSec: now });
+    expect(alerts()).toHaveLength(1);
+    expect(String(alerts()[0].body.text)).toContain("500");
+    await central.checkPanelCredit({ nowSec: now + 3600 });
+    expect(alerts()).toHaveLength(1);
+    await central.checkPanelCredit({ nowSec: now + 25 * 3600 });
+    expect(alerts()).toHaveLength(2);
+
+    // شارژ شد: هشدار پاک می‌شود و دفعهٔ بعد دوباره خبر می‌دهد
+    creditValue = "50000";
+    const ok = await central.checkPanelCredit({ nowSec: now + 26 * 3600 });
+    expect(ok).toMatchObject({ low: false, alertedAt: null });
+    creditValue = "900";
+    await central.checkPanelCredit({ nowSec: now + 27 * 3600 });
+    expect(alerts()).toHaveLength(3);
+    creditValue = "100000";
   });
 
   it("does not let a free clinic send SMS", async () => {

@@ -41,7 +41,7 @@ async function preparePlatform(): Promise<void> {
   const { ensurePlatformSchema, PLATFORM_DATA_DIR } = await import("./platform/store");
   const { seedDefaultPlans } = await import("./platform/plans");
   const { setMigrationsFolder, forEachActiveClinic } = await import("./platform/tenants");
-  const { installCentralSmsHooks } = await import("./platform/central-sms");
+  const { installCentralSmsHooks, startCreditWatch } = await import("./platform/central-sms");
   const { ensurePlatformAdmin } = await import("./platform/admin-routes");
   const { ensureSectionsSchema } = await import("./platform/sections");
   const { ensureExtrasSchema } = await import("./platform/extras");
@@ -57,6 +57,7 @@ async function preparePlatform(): Promise<void> {
   setClinicIterator(forEachActiveClinic);
   addClinicSmsJob({ name: "section-reminders", run: () => runSectionReminders() });
   startNightlyBackups();
+  startCreditWatch();
   logger.info({ dataDir: PLATFORM_DATA_DIR }, "Online multi-clinic mode");
 }
 

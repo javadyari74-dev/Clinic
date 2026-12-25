@@ -239,8 +239,9 @@ async function readSettingsMap(keys: string[]): Promise<Map<string, string | nul
 export interface SmsPlatformHooks {
   overrideSettings(settings: SmsSettings): Promise<SmsSettings>;
   /** Returns a reason to refuse this send, or null to allow it. */
-  beforeSend(eventType: SendSmsInput["eventType"]): Promise<string | null>;
-  afterSend(sent: boolean): Promise<void>;
+  beforeSend(eventType: SendSmsInput["eventType"], parts: number): Promise<string | null>;
+  /** Counts a sent message against the clinic's quota: `parts` = billable SMS parts. */
+  afterSend(sent: boolean, parts: number): Promise<void>;
   /** The platform's pattern code stored under this setting key ("" if none). */
   patternCode(key: string): Promise<string>;
   /** This month's quota of the current clinic. */
@@ -248,6 +249,29 @@ export interface SmsPlatformHooks {
 }
 
 let platformHooks: SmsPlatformHooks | null = null;
+
+// نویسه‌های الفبای استاندارد پیامک (GSM-7)؛ هر نویسهٔ دیگر (مثل فارسی) پیامک را یونیکد می‌کند
+const GSM7 = new Set("@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà");
+const GSM7_EXT = new Set("^{}\\[~]|€");
+
+/**
+ * Billable parts of one SMS, as the operator counts them: Persian (Unicode)
+ * fits 70 characters in one message and 67 in each part of a longer one;
+ * Latin-only text fits 160 / 153 (extended characters such as € take two).
+ */
+export function smsParts(text: string): number {
+  const chars = Array.from(text ?? "");
+  if (chars.length === 0) return 1;
+  let gsmLen = 0;
+  let unicode = false;
+  for (const ch of chars) {
+    if (GSM7.has(ch)) gsmLen += 1;
+    else if (GSM7_EXT.has(ch)) gsmLen += 2;
+    else { unicode = true; break; }
+  }
+  if (unicode) return chars.length <= 70 ? 1 : Math.ceil(chars.length / 67);
+  return gsmLen <= 160 ? 1 : Math.ceil(gsmLen / 153);
+}
 
 export function setSmsPlatformHooks(hooks: SmsPlatformHooks | null): void {
   platformHooks = hooks;
@@ -501,9 +525,11 @@ export async function sendSms(input: SendSmsInput): Promise<SendSmsResult> {
   const phone = normalizePhone(input.to);
   let status = "failed";
   let error: string | null = null;
+  // پیامک پترن را پنل با متن ثابت خودش می‌فرستد و ما متن نهایی‌اش را نداریم: یک پیامک حساب می‌شود
+  const parts = input.pattern ? 1 : smsParts(input.text);
 
   try {
-    const refusal = phone && platformHooks ? await platformHooks.beforeSend(input.eventType) : null;
+    const refusal = phone && platformHooks ? await platformHooks.beforeSend(input.eventType, parts) : null;
     if (!phone) {
       error = "شماره موبایل معتبر نیست";
     } else if (refusal) {
@@ -576,7 +602,7 @@ export async function sendSms(input: SendSmsInput): Promise<SendSmsResult> {
 
   if (platformHooks && status === "sent") {
     try {
-      await platformHooks.afterSend(true);
+      await platformHooks.afterSend(true, parts);
     } catch (err) {
       logger.error({ err }, "Failed to count SMS usage");
     }
@@ -588,14 +614,19 @@ export async function sendSms(input: SendSmsInput): Promise<SendSmsResult> {
 // ── استعلام اعتبار پنل (برای دکمه «تست اتصال») ───────────────────────────────
 
 export async function getPanelCredit(): Promise<{ ok: boolean; credit?: number; error?: string }> {
+  const settings = await getSmsSettings();
+  return creditOfPanel(settings);
+}
+
+/** اعتبار باقی‌ماندهٔ یک پنل ملی‌پیامک (همان عددی که خود پنل نشان می‌دهد). */
+export async function creditOfPanel(creds: { username: string; password: string }): Promise<{ ok: boolean; credit?: number; error?: string }> {
   try {
-    const settings = await getSmsSettings();
-    if (!settings.username || !settings.password) {
+    if (!creds.username || !creds.password) {
       return { ok: false, error: "نام کاربری و رمز عبور پنل را وارد کنید" };
     }
     const resp = await callMelipayamak("GetCredit", {
-      username: settings.username,
-      password: settings.password,
+      username: creds.username,
+      password: creds.password,
     });
     if (resp.RetStatus === 1) {
       return { ok: true, credit: Number(resp.Value ?? 0) };

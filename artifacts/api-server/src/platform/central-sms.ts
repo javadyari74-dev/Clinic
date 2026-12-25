@@ -2,7 +2,10 @@
 // through the platform owner's Melipayamak account, within the monthly
 // quota of the clinic's plan.
 import { currentTenantId } from "@workspace/db";
+import { logger } from "../lib/logger";
 import {
+  creditOfPanel,
+  normalizePhone,
   setSmsPlatformHooks,
   sendWithPanel,
   SMS_SETTING_KEYS,
@@ -12,7 +15,7 @@ import {
 import { tehranShamsi } from "../lib/tehran-time";
 import { effectivePlan } from "./plans";
 import { getTenant } from "./tenants";
-import { exec, getPlatformSetting, q1 } from "./store";
+import { exec, getPlatformSetting, q1, setPlatformSetting } from "./store";
 
 export const PLATFORM_SMS_KEYS = {
   username: "sms_username",
@@ -47,7 +50,11 @@ export async function smsUsedThisMonth(tenantId: number, nowMs = Date.now()): Pr
   return Number(row?.sent ?? 0);
 }
 
-export async function smsQuotaStatus(tenantId: number): Promise<{ allowed: boolean; quota: number; used: number; reason?: string }> {
+/**
+ * Whether the clinic may send now. `parts` is the size of the message about to
+ * go out: a 3-part message is refused when only 2 are left this month.
+ */
+export async function smsQuotaStatus(tenantId: number, parts = 1): Promise<{ allowed: boolean; quota: number; used: number; reason?: string }> {
   const tenant = await getTenant(tenantId);
   if (!tenant) return { allowed: false, quota: 0, used: 0, reason: "مطب پیدا نشد" };
   const eff = await effectivePlan(tenant);
@@ -58,6 +65,9 @@ export async function smsQuotaStatus(tenantId: number): Promise<{ allowed: boole
   }
   if (used >= quota) {
     return { allowed: false, quota, used, reason: `سهمیهٔ پیامک این ماه (${quota} پیامک) تمام شده است` };
+  }
+  if (used + parts > quota) {
+    return { allowed: false, quota, used, reason: `این پیامک ${parts} بخشی است ولی فقط ${quota - used} پیامک از سهمیهٔ این ماه مانده است؛ متن را کوتاه‌تر کنید` };
   }
   return { allowed: true, quota, used };
 }
@@ -79,10 +89,10 @@ export function installCentralSmsHooks(): void {
       }
       return merged;
     },
-    async beforeSend() {
+    async beforeSend(_eventType, parts) {
       const tenantId = currentTenantId();
       if (tenantId === null) return "مطب مشخص نیست";
-      const status = await smsQuotaStatus(tenantId);
+      const status = await smsQuotaStatus(tenantId, Math.max(1, parts));
       return status.allowed ? null : status.reason ?? "ارسال پیامک مجاز نیست";
     },
     async quotaStatus() {
@@ -93,13 +103,14 @@ export function installCentralSmsHooks(): void {
     async patternCode(key) {
       return ((await getPlatformSetting(key)) ?? "").trim();
     },
-    async afterSend(sent) {
+    async afterSend(sent, parts) {
       const tenantId = currentTenantId();
       if (!sent || tenantId === null) return;
+      const n = Math.max(1, Math.floor(parts) || 1);
       await exec(
-        `INSERT INTO sms_usage (tenant_id, month, sent) VALUES (?, ?, 1)
-         ON CONFLICT(tenant_id, month) DO UPDATE SET sent = sent + 1`,
-        [tenantId, currentMonth()],
+        `INSERT INTO sms_usage (tenant_id, month, sent) VALUES (?, ?, ?)
+         ON CONFLICT(tenant_id, month) DO UPDATE SET sent = sent + excluded.sent`,
+        [tenantId, currentMonth(), n],
       );
     },
   });
@@ -113,4 +124,97 @@ export async function sendOtpSms(phone: string, code: string, appName: string): 
   if (bodyId) return sendWithPanel(panel, phone, { bodyId, args: [code] });
   if (!panel.from) return { ok: false, error: "شمارهٔ فرستندهٔ پنل سامانه تنظیم نشده است" };
   return sendWithPanel(panel, phone, { text: `کد ورود ${appName}: ${code}\nاین کد را به کسی ندهید.` });
+}
+
+// ── Low-credit alert for the platform panel ──────────────────────────────────
+export const CREDIT_KEYS = {
+  /** Alert when the panel's credit drops below this number (0/empty = off). */
+  threshold: "sms_credit_alert_below",
+  /** Mobile number that gets the alert SMS. */
+  phone: "sms_credit_alert_phone",
+  /** Last check: JSON { credit, checkedAt, error } */
+  last: "sms_credit_last",
+  /** Unix seconds of the last alert sent (cleared once the credit is back up). */
+  alertedAt: "sms_credit_alerted_at",
+} as const;
+
+const ALERT_EVERY_SEC = 24 * 3600;
+
+export interface CreditStatus {
+  credit: number | null;
+  checkedAt: number | null;
+  error: string | null;
+  threshold: number;
+  low: boolean;
+  alertedAt: number | null;
+}
+
+export async function creditStatus(): Promise<CreditStatus> {
+  const threshold = Number((await getPlatformSetting(CREDIT_KEYS.threshold)) ?? 0) || 0;
+  let last: { credit?: number | null; checkedAt?: number; error?: string | null } = {};
+  try {
+    last = JSON.parse((await getPlatformSetting(CREDIT_KEYS.last)) ?? "{}");
+  } catch {
+    last = {};
+  }
+  const credit = typeof last.credit === "number" ? last.credit : null;
+  const alertedAt = Number((await getPlatformSetting(CREDIT_KEYS.alertedAt)) ?? 0) || null;
+  return {
+    credit,
+    checkedAt: last.checkedAt ?? null,
+    error: last.error ?? null,
+    threshold,
+    low: threshold > 0 && credit !== null && credit < threshold,
+    alertedAt,
+  };
+}
+
+/**
+ * Reads the panel's credit and, when it is below the owner's threshold, texts
+ * the owner once a day until it is topped up. `sendAlert` lets the test and
+ * admin "check now" button skip the SMS.
+ */
+export async function checkPanelCredit(opts: { sendAlert?: boolean; nowSec?: number } = {}): Promise<CreditStatus> {
+  const now = opts.nowSec ?? Math.floor(Date.now() / 1000);
+  const panel = await platformPanel();
+  if (!panel) {
+    await setPlatformSetting(CREDIT_KEYS.last, JSON.stringify({ credit: null, checkedAt: now, error: "پنل پیامک تنظیم نشده است" }));
+    return creditStatus();
+  }
+  const r = await creditOfPanel(panel);
+  await setPlatformSetting(
+    CREDIT_KEYS.last,
+    JSON.stringify(r.ok ? { credit: r.credit ?? 0, checkedAt: now, error: null } : { credit: null, checkedAt: now, error: r.error ?? "استعلام ناموفق" }),
+  );
+  const status = await creditStatus();
+  if (!r.ok) return status;
+  if (!status.low) {
+    if (status.alertedAt) await setPlatformSetting(CREDIT_KEYS.alertedAt, null);
+    return creditStatus();
+  }
+  if (opts.sendAlert === false) return status;
+  if (status.alertedAt && now - status.alertedAt < ALERT_EVERY_SEC) return status;
+  const phone = normalizePhone((await getPlatformSetting(CREDIT_KEYS.phone)) ?? "");
+  if (!phone || !panel.from) return status;
+  const appName = ((await getPlatformSetting("app_name")) ?? "").trim() || "سامانهٔ مطب";
+  const credit = Math.floor(status.credit ?? 0).toLocaleString("en-US");
+  const sent = await sendWithPanel(panel, phone, {
+    text: `${appName}: اعتبار پنل ملی‌پیامک به ${credit} رسیده است (کمتر از ${status.threshold.toLocaleString("en-US")}). برای قطع نشدن پیامک مطب‌ها، پنل را شارژ کنید.`,
+  });
+  if (sent.ok) {
+    await setPlatformSetting(CREDIT_KEYS.alertedAt, String(now));
+    logger.warn({ credit: status.credit, threshold: status.threshold }, "SMS panel credit low: owner alerted");
+  } else {
+    logger.error({ error: sent.error }, "SMS panel credit low: alert SMS failed");
+  }
+  return creditStatus();
+}
+
+/** Checks the panel credit an hour after start and then every hour. */
+export function startCreditWatch(): void {
+  const tick = () => {
+    checkPanelCredit().catch((err) => logger.error({ err }, "SMS credit check failed"));
+  };
+  setTimeout(tick, 60_000).unref();
+  setInterval(tick, 60 * 60 * 1000).unref();
 }
