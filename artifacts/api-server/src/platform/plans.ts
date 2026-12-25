@@ -87,7 +87,7 @@ const DEFAULT_PLANS: Plan[] = [
     features: ALL_FEATURES,
     smsMonthlyQuota: 300,
     maxUsers: 10,
-    priceToman: 490000,
+    priceToman: 0,
     durationDays: 30,
     isFree: false,
     bazaarSku: "pro_monthly",
@@ -103,7 +103,7 @@ const DEFAULT_PLANS: Plan[] = [
     features: ALL_FEATURES,
     smsMonthlyQuota: 300,
     maxUsers: 10,
-    priceToman: 4900000,
+    priceToman: 0,
     durationDays: 365,
     isFree: false,
     bazaarSku: "pro_yearly",
@@ -166,8 +166,23 @@ function fromRow(r: PlanRow): Plan {
   };
 }
 
+/** A plan clinics can see and buy now: a paid plan needs a price set by the owner first. */
+export function isOnSale(p: Plan): boolean {
+  return p.active && p.forSale && (p.isFree || p.priceToman > 0);
+}
+
+/** Prices the first versions filled in by themselves; the owner sets every price. */
+const OLD_DEFAULT_PRICES: Record<string, number> = { pro_monthly: 490000, pro_yearly: 4900000 };
+
 export async function seedDefaultPlans(): Promise<void> {
   const existing = await q1<{ n: number }>("SELECT COUNT(*) AS n FROM plans");
+  // قیمت‌های پیش‌فرض قدیمی (اگر مدیر عوضشان نکرده) یک بار پاک می‌شوند تا خودش قیمت بگذارد
+  if (!(await getPlatformSetting("default_prices_cleared"))) {
+    for (const [key, price] of Object.entries(OLD_DEFAULT_PRICES)) {
+      await exec("UPDATE plans SET price_toman = 0 WHERE key = ? AND price_toman = ?", [key, price]);
+    }
+    await setPlatformSetting("default_prices_cleared", "1");
+  }
   // پلن «دورهٔ رایگان» یک بار ساخته می‌شود؛ بعد از آن مدیر سامانه ویرایش یا حذفش می‌کند
   if (!(await getPlatformSetting("trial_plan_seeded"))) {
     if (!(await getPlan(TRIAL_PLAN_KEY))) await savePlan(TRIAL_PLAN);

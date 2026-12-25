@@ -2,7 +2,7 @@ import { Router, type IRouter, type RequestHandler } from "express";
 import { requireAuth, requireAdmin, requirePermission } from "../lib/auth";
 import { runWithActor } from "../lib/activity";
 import { matchesPattern } from "../lib/path-pattern";
-import { featureGate } from "../platform/features";
+import { featureGate, featurePreviewDb } from "../platform/features";
 import healthRouter from "./health";
 import authRouter from "./auth";
 import clientErrorsRouter from "./client-errors";
@@ -195,6 +195,8 @@ router.use((req, res, next) => {
 });
 
 
+// پیش‌نمایش بخش قفل: خواندن از پایگاه دادهٔ خالی (بعد از بررسی دسترسی‌ها)
+router.use(featurePreviewDb);
 router.use(patientsRouter);
 router.use(servicesRouter);
 router.use(staffRouter);

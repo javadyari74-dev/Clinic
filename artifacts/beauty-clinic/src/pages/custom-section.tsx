@@ -1,5 +1,6 @@
 // صفحهٔ هر «بخش دلخواه» که مدیر سامانه ساخته: فهرست رکوردها، جستجو، افزودن/ویرایش با
 // فرمی که از روی فیلدهای بخش ساخته می‌شود، عکس، چاپ و خروجی اکسل.
+import { LockedPreview } from "@/components/locked-feature";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useParams, Link } from "wouter";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -982,7 +983,22 @@ function CellValue({ field, value }: { field: SectionField; value: unknown }) {
   return t ? <span className="line-clamp-2">{t}</span> : <span className="text-muted-foreground">—</span>;
 }
 
+/** A section locked by the plan is shown as it is, under the lock. */
 export default function CustomSectionPage() {
+  const { key } = useParams<{ key: string }>();
+  const sections = useCustomSections();
+  const section = sections.data?.find((s) => s.key === key);
+  if (section?.locked && section.allowed) {
+    return (
+      <LockedPreview key={key} feature={`cs:${key}`} label={section.name}>
+        <CustomSectionBody />
+      </LockedPreview>
+    );
+  }
+  return <CustomSectionBody key={key} />;
+}
+
+function CustomSectionBody() {
   const { key } = useParams<{ key: string }>();
   const sections = useCustomSections();
   const section = sections.data?.find((s) => s.key === key);
@@ -995,7 +1011,7 @@ export default function CustomSectionPage() {
   const [formLinkOpen, setFormLinkOpen] = useState(false);
   const [statusFilter, setStatusFilter] = useState("");
   const actions = useRecordActions(section);
-  const opts = useSectionOptions(section, Boolean(section?.workflow?.assign && section.allowed && !section.locked));
+  const opts = useSectionOptions(section, Boolean(section?.workflow?.assign && section.allowed));
   useEffect(() => {
     const t = setTimeout(() => { setSearch(q.trim()); setPage(1); }, 300);
     return () => clearTimeout(t);
@@ -1008,7 +1024,7 @@ export default function CustomSectionPage() {
       customFetch<{ data: CustomRecord[]; total: number }>(
         `/api/custom-sections/${key}/records?page=${page}&pageSize=${PAGE_SIZE}${search ? `&q=${encodeURIComponent(search)}` : ""}${statusFilter ? `&status=${statusFilter}` : ""}`,
       ),
-    enabled: Boolean(section && !section.locked && section.allowed && view === "list"),
+    enabled: Boolean(section && section.allowed && view === "list"),
   });
 
   if (sections.isLoading) return <Spinner className="mx-auto mt-16 size-8" />;
@@ -1016,18 +1032,6 @@ export default function CustomSectionPage() {
     return <div className="mt-16 text-center text-muted-foreground">این بخش پیدا نشد یا به آن دسترسی ندارید.</div>;
   }
   const Icon = sectionIcon(section.icon);
-  if (section.locked) {
-    return (
-      <div className="space-y-4">
-        <PageHeader title={section.name} icon={<Icon />} description={section.description || undefined} />
-        <div className="mx-auto mt-10 max-w-md space-y-3 rounded-3xl border bg-card p-6 text-center">
-          <Lock className="mx-auto h-10 w-10 text-muted-foreground" />
-          <p className="font-bold">این بخش در اشتراک فعلی مطب فعال نیست</p>
-          {user?.role === "admin" && <Link href="/subscription"><Button>مشاهدهٔ اشتراک‌ها</Button></Link>}
-        </div>
-      </div>
-    );
-  }
   const listFields = section.fields.filter((f) => f.showInList).slice(0, 5);
   const total = records.data?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));

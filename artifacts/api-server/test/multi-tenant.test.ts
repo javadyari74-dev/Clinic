@@ -79,8 +79,8 @@ afterAll(async () => {
   await new Promise<void>((r) => server.close(() => r()));
 });
 
-async function api(method: string, p: string, body?: unknown, token?: string) {
-  const headers: Record<string, string> = {};
+async function api(method: string, p: string, body?: unknown, token?: string, extra: Record<string, string> = {}) {
+  const headers: Record<string, string> = { ...extra };
   if (token) headers.authorization = `Bearer ${token}`;
   if (body !== undefined) headers["content-type"] = "application/json";
   const res = await realFetch(`${base}${p}`, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
@@ -539,6 +539,13 @@ describe("free period for new clinics and SMS packs", () => {
 
     const me = (await api("GET", "/clinic/me", undefined, c.token)).body;
     expect(me.smsPacks.map((p: any) => p.key)).toEqual([packs.body[0].key, "small"]);
+    // a plan with no price yet is neither listed nor sold
+    expect(me.plans.map((p: any) => p.key)).not.toContain("pro_monthly");
+    expect((await api("POST", "/clinic/purchase-requests", { planKey: "pro_monthly" }, c.token)).status).toBe(400);
+    const pro = (await api("GET", "/platform-admin/plans", undefined, t)).body.plans.find((p: any) => p.key === "pro_monthly");
+    await api("PUT", "/platform-admin/plans/pro_monthly", { ...pro, priceToman: 350000 }, t);
+    const listed = (await api("GET", "/clinic/me", undefined, c.token)).body.plans;
+    expect(listed.find((p: any) => p.key === "pro_monthly").priceToman).toBe(350000);
     // a plan request and an SMS request can wait side by side
     expect((await api("POST", "/clinic/purchase-requests", { planKey: "pro_monthly" }, c.token)).status).toBe(201);
     const req = await api("POST", "/clinic/purchase-requests", { smsPackKey: "small", note: "۱۲۳۴" }, c.token);
@@ -586,5 +593,26 @@ describe("free period for new clinics and SMS packs", () => {
     await api("PUT", "/platform-admin/welcome-offer", { enabled: false }, t);
     expect((await api("GET", "/platform/info")).body.welcomeText).toBe("");
     expect((await api("POST", "/platform-admin/welcome-offer/grant-free", {}, t)).status).toBe(400);
+  });
+
+  it("draws a locked page from an empty sample clinic: nothing of the clinic's data, nothing written", async () => {
+    const t = await owner();
+    const c = await makeClinic(t, "09129990097", { welcomeOffer: false });
+    const preview = { "x-feature-preview": "1" };
+    // while the clinic had the plan it stocked an item
+    await api("PUT", `/platform-admin/tenants/${c.id}`, { planKey: "pro_monthly", extendDays: 30 }, t);
+    expect((await api("POST", "/inventory", { name: "سرم", unit: "ویال", quantity: 5 }, c.token)).status).toBe(201);
+    await api("PUT", `/platform-admin/tenants/${c.id}`, { planKey: null }, t);
+
+    expect((await api("GET", "/inventory", undefined, c.token)).status).toBe(402);
+    const seen = await api("GET", "/inventory", undefined, c.token, preview);
+    expect(seen.status).toBe(200);
+    expect(seen.body).toEqual([]);
+    expect((await api("POST", "/inventory", { name: "x", unit: "عدد", quantity: 1 }, c.token, preview)).status).toBe(402);
+    // free sections still read the clinic's own data with the header on
+    expect((await api("GET", "/patients", undefined, c.token, preview)).status).toBe(200);
+    // and once the plan is back, the clinic's item is there
+    await api("PUT", `/platform-admin/tenants/${c.id}`, { planKey: "pro_monthly", extendDays: 30 }, t);
+    expect((await api("GET", "/inventory", undefined, c.token, preview)).body.map((i: any) => i.name)).toEqual(["سرم"]);
   });
 });

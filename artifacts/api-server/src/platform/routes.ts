@@ -8,7 +8,7 @@ import { currentTenantId, db, isMultiTenant, runWithClinicDb, usersTable } from 
 import { signToken, verifyToken, requireAuth, requireAdmin } from "../lib/auth";
 import { normalizePhone } from "../lib/sms";
 import { logger } from "../lib/logger";
-import { FEATURES, effectivePlan, listPlans } from "./plans";
+import { FEATURES, effectivePlan, isOnSale, listPlans } from "./plans";
 import { smsUsedThisMonth } from "./central-sms";
 import { requestOtp, verifyOtp } from "./otp";
 import { createTenant, getClinicDb, getTenant, getTenantByCode, getTenantByOwnerPhone, clinicDbPath, touchTenant, type TenantRow } from "./tenants";
@@ -209,7 +209,7 @@ router.get("/clinic/me", requireAuth, async (_req, res) => {
   const tenant = await getTenant(tenantId);
   if (!tenant) return void res.status(404).end();
   const eff = await effectivePlan(tenant);
-  const plans = (await listPlans()).filter((p) => p.active && p.forSale);
+  const plans = (await listPlans()).filter(isOnSale);
   res.json({
     multiTenant: true,
     appName: await appName(),

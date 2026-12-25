@@ -684,7 +684,9 @@ function PlansTab({ api }: { api: Api }) {
         </p>
         <Button size="sm" className="shrink-0" onClick={() => setEditing("new")}>پلن جدید</Button>
       </div>
-      <div className="grid min-h-0 flex-1 auto-rows-min gap-3 overflow-hidden sm:grid-cols-2 lg:grid-cols-3">
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pb-2">
+      <PriceList api={api} plans={plans.data.plans} />
+      <div className="grid auto-rows-min gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {plans.data.plans.map((p) => (
           <button key={p.key} type="button" onClick={() => setEditing(p)} className="text-right">
             <Card className={cn("h-full transition hover:border-primary", !p.active && "opacity-60")}>
@@ -695,7 +697,9 @@ function PlansTab({ api }: { api: Api }) {
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-1 text-xs text-muted-foreground">
-                <div>{p.isFree ? "رایگان" : `${fa(p.priceToman)} تومان — ${fa(p.durationDays)} روز`}</div>
+                <div className={cn("text-sm font-bold", !p.isFree && p.priceToman <= 0 ? "text-destructive" : "text-foreground")}>
+                  {p.isFree ? "رایگان" : p.priceToman > 0 ? `${fa(p.priceToman)} تومان — ${fa(p.durationDays)} روز` : `قیمت تعیین نشده — ${fa(p.durationDays)} روز`}
+                </div>
                 <div>{fa(p.smsMonthlyQuota)} پیامک در ماه — {fa(p.maxUsers)} کاربر</div>
                 <div className="line-clamp-2">{p.features.filter((f) => FEATURE_LABELS[f]).map((f) => FEATURE_LABELS[f]).join("، ")}</div>
                 <div className="flex flex-wrap gap-1">
@@ -707,9 +711,96 @@ function PlansTab({ api }: { api: Api }) {
           </button>
         ))}
       </div>
+      </div>
       </>)}
       <PlanDialog api={api} plan={editing} features={plans.data.features} onClose={() => setEditing(null)} />
     </div>
+  );
+}
+
+/** قیمت اشتراک‌هایی که مطب‌ها می‌خرند: همه را خود مدیر سامانه تعیین می‌کند */
+function PriceList({ api, plans }: { api: Api; plans: Plan[] }) {
+  const { toast } = useToast();
+  const qc = useQueryClient();
+  const sellable = plans.filter((p) => !p.isFree && p.forSale && p.active);
+  const [draft, setDraft] = useState<Record<string, { price: string; days: string }>>({});
+  const [busy, setBusy] = useState("");
+  useEffect(() => {
+    setDraft(Object.fromEntries(sellable.map((p) => [p.key, { price: p.priceToman ? String(p.priceToman) : "", days: String(p.durationDays) }])));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [plans]);
+  const digits = (v: string) =>
+    v.replace(/[۰-۹]/g, (c) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(c))).replace(/[٠-٩]/g, (c) => String("٠١٢٣٤٥٦٧٨٩".indexOf(c))).replace(/\D/g, "");
+
+  async function save(p: Plan) {
+    const d = draft[p.key];
+    const price = Number(d?.price || 0);
+    const days = Number(d?.days || 0);
+    if (days < 1) return void toast({ title: "مدت اشتراک را به روز بنویسید", variant: "destructive" });
+    setBusy(p.key);
+    try {
+      await api.call(`/plans/${encodeURIComponent(p.key)}`, { method: "PUT", body: JSON.stringify({ ...p, priceToman: price, durationDays: days }) });
+      await qc.invalidateQueries({ queryKey: ["pa"] });
+      toast({ title: price > 0 ? `قیمت «${p.name}» ذخیره شد` : `«${p.name}» بدون قیمت است و به مطب‌ها نشان داده نمی‌شود` });
+    } catch (err) {
+      toast({ title: "ذخیره نشد", description: err instanceof Error ? err.message : undefined, variant: "destructive" });
+    } finally {
+      setBusy("");
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader className="pb-2">
+        <CardTitle className="text-base">قیمت اشتراک‌ها</CardTitle>
+        <p className="text-xs text-muted-foreground">
+          قیمت و مدت هر اشتراک را خودتان بنویسید. اشتراکی که قیمت ندارد به مطب‌ها نشان داده نمی‌شود. برای اشتراک ۳ ماهه یا ۶ ماهه، «پلن جدید» بسازید.
+        </p>
+      </CardHeader>
+      <CardContent className="space-y-2 text-sm">
+        {sellable.length === 0 && <p className="text-muted-foreground">اشتراک قابل فروشی نیست؛ «پلن جدید» بسازید.</p>}
+        {sellable.map((p) => {
+          const d = draft[p.key] ?? { price: "", days: "" };
+          const price = Number(d.price || 0);
+          const changed = price !== p.priceToman || Number(d.days || 0) !== p.durationDays;
+          return (
+            <div key={p.key} className={cn("space-y-1.5 rounded-xl border p-2", !p.priceToman && "border-destructive/50")}>
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate font-medium">{p.name}</span>
+                {!p.priceToman && <Badge variant="destructive" className="shrink-0">بدون قیمت</Badge>}
+              </div>
+              <div className="flex items-end gap-1.5">
+                <label className="min-w-0 flex-[2] space-y-0.5">
+                  <span className="text-[11px] text-muted-foreground">قیمت (تومان)</span>
+                  <Input
+                    className="h-9"
+                    value={d.price ? Number(d.price).toLocaleString("en-US") : ""}
+                    onChange={(e) => setDraft((x) => ({ ...x, [p.key]: { ...d, price: digits(e.target.value) } }))}
+                    dir="ltr"
+                    inputMode="numeric"
+                    placeholder="مثلاً 500,000"
+                    aria-label={`قیمت ${p.name}`}
+                  />
+                </label>
+                <label className="min-w-0 flex-1 space-y-0.5">
+                  <span className="text-[11px] text-muted-foreground">مدت (روز)</span>
+                  <Input
+                    className="h-9"
+                    value={d.days}
+                    onChange={(e) => setDraft((x) => ({ ...x, [p.key]: { ...d, days: digits(e.target.value) } }))}
+                    dir="ltr"
+                    inputMode="numeric"
+                    aria-label={`مدت ${p.name}`}
+                  />
+                </label>
+                <Button size="sm" className="h-9 shrink-0" disabled={busy === p.key || !changed} onClick={() => save(p)}>ذخیره</Button>
+              </div>
+              {price > 0 && <div className="text-[11px] text-muted-foreground">{fa(price)} تومان برای {fa(Number(d.days || 0))} روز</div>}
+            </div>
+          );
+        })}
+      </CardContent>
+    </Card>
   );
 }
 

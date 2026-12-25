@@ -829,6 +829,11 @@ describe("announcements, menu, discounts and purchases", () => {
     await api("PUT", `/platform-admin/tenants/${tenantId}`, { planKey: null }, admin);
     expect((await api("POST", "/platform-admin/discount-codes", { code: "yalda", percent: 20, maxUses: 1 }, admin)).status).toBe(201);
     expect((await api("POST", "/platform-admin/discount-codes", { code: "both", percent: 10, amount: 5 }, admin)).status).toBe(400);
+    // the owner sets the price; until then the plan isn't for sale
+    expect((await api("POST", "/clinic/discount-check", { planKey: "pro_monthly", code: "Yalda" }, clinic.token)).status).toBe(400);
+    const pro = (await api("GET", "/platform-admin/plans", undefined, admin)).body.plans.find((p: any) => p.key === "pro_monthly");
+    expect(pro.priceToman).toBe(0);
+    expect((await api("PUT", "/platform-admin/plans/pro_monthly", { ...pro, priceToman: 490000 }, admin)).status).toBe(200);
     const check = await api("POST", "/clinic/discount-check", { planKey: "pro_monthly", code: "Yalda" }, clinic.token);
     expect(check.body).toMatchObject({ price: 490000, finalPrice: 392000, code: "YALDA" });
     expect((await api("POST", "/clinic/discount-check", { planKey: "pro_monthly", code: "nope" }, clinic.token)).status).toBe(400);

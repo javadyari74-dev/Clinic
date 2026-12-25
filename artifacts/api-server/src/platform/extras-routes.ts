@@ -32,7 +32,7 @@ import {
   saveDiscountCode,
   setMenuLayout,
 } from "./extras";
-import { effectivePlan, getPlan, listPlans } from "./plans";
+import { effectivePlan, getPlan, isOnSale, listPlans } from "./plans";
 import {
   FIELD_TYPES,
   SECTION_ICONS,
@@ -372,7 +372,7 @@ router.get("/platform-admin/backup-download", (req, res) => {
 // ── Clinic side: buy a subscription ──────────────────────────────────────────────
 router.post("/clinic/discount-check", requireAuth, async (req, res) => {
   const plan = await getPlan(String(req.body?.planKey ?? ""));
-  if (!plan || plan.isFree || !plan.active || !plan.forSale) return void res.status(400).json({ message: "اشتراک را انتخاب کنید" });
+  if (!plan || plan.isFree || !isOnSale(plan)) return void res.status(400).json({ message: "اشتراک را انتخاب کنید" });
   const r = await priceWithCode(plan.key, req.body?.code);
   if (r.error) return void res.status(400).json({ message: r.error });
   res.json(r);
@@ -406,7 +406,7 @@ router.post("/clinic/purchase-requests", requireAdmin, async (req, res) => {
     return void res.status(201).json({ id: lastId, price: pack.priceToman, finalPrice: pack.priceToman });
   }
   const plan = await getPlan(String(req.body?.planKey ?? ""));
-  if (!plan || plan.isFree || !plan.active || !plan.forSale) return void res.status(400).json({ message: "اشتراک را انتخاب کنید" });
+  if (!plan || plan.isFree || !isOnSale(plan)) return void res.status(400).json({ message: "اشتراک را انتخاب کنید" });
   const price = await priceWithCode(plan.key, req.body?.discountCode);
   if (price.error) return void res.status(400).json({ message: price.error });
   // فقط یک درخواست اشتراک در انتظار برای هر مطب: درخواست قبلی جایگزین می‌شود

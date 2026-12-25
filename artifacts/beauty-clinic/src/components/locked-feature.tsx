@@ -1,7 +1,11 @@
+import { useEffect, type ReactNode } from "react";
 import { Link } from "wouter";
+import { useQueryClient } from "@tanstack/react-query";
 import { Check, Crown, Lock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FEATURE_LABELS, useClinic } from "@/hooks/use-platform";
+import { useAuth } from "@/hooks/use-auth";
+import { setFeaturePreview } from "@/lib/feature-preview";
 
 /** What each locked section offers, so the clinic sees what it would get. */
 const FEATURE_DETAILS: Record<string, string[]> = {
@@ -25,42 +29,71 @@ const FEATURE_DETAILS: Record<string, string[]> = {
   campaigns: ["پیامک هدفمند به گروهی از مراجعین", "انتخاب گروه بر اساس خدمت یا آخرین مراجعه"],
 };
 
-/** Shown in place of a section the clinic's plan doesn't include: visible, explained, not usable. */
-export function LockedFeature({ feature }: { feature: string }) {
+/**
+ * A section the clinic's plan doesn't include: the real page is drawn (empty,
+ * from the server's sample clinic), dimmed and untouchable, under a lock card.
+ */
+export function LockedPreview({ feature, label: labelProp, children }: { feature: string; label?: string; children: ReactNode }) {
   const { data } = useClinic();
+  const { user } = useAuth();
+  const qc = useQueryClient();
   const plans = (data?.plans ?? []).filter((p) => !p.isFree && p.features.includes(feature));
-  const label = FEATURE_LABELS[feature] ?? feature;
+  const label = labelProp ?? FEATURE_LABELS[feature] ?? feature;
   const details = FEATURE_DETAILS[feature] ?? [];
+  // درخواست‌های خواندن صفحهٔ زیر قفل از «مطب نمونه» جواب می‌گیرند (سرآیند پیش‌نمایش)
+  setFeaturePreview(true);
+  useEffect(() => {
+    const since = Date.now();
+    setFeaturePreview(true);
+    return () => {
+      setFeaturePreview(false);
+      // دادهٔ نمونه در حافظه نماند تا بعد از خرید اشتراک، صفحه دادهٔ واقعی را بخواند
+      setTimeout(() => qc.removeQueries({ predicate: (q) => q.getObserversCount() === 0 && q.state.dataUpdatedAt >= since - 1000 }), 0);
+    };
+  }, [qc]);
+
   return (
-    <div className="flex h-full flex-col items-center justify-center gap-4 py-12 text-center">
-      <div className="relative grid h-16 w-16 place-items-center rounded-full bg-primary/10">
-        <Crown className="h-8 w-8 text-primary" />
-        <span className="absolute -bottom-1 -left-1 grid h-7 w-7 place-items-center rounded-full bg-amber-500 text-white shadow">
-          <Lock className="h-3.5 w-3.5" />
-        </span>
+    <div className="relative min-h-full" data-testid="locked-preview">
+      <div inert aria-hidden className="pointer-events-none select-none opacity-45 grayscale-[60%]">
+        {children}
       </div>
-      <div className="space-y-1">
-        <h2 className="text-xl font-bold">«{label}»</h2>
-        <p className="text-sm font-medium text-amber-700 dark:text-amber-400">تا اشتراک تهیه نکنید، این بخش قابل استفاده نیست.</p>
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-background/0 via-background/25 to-background/70" />
+      <div className="pointer-events-none absolute left-1/2 top-24 -translate-x-1/2 rotate-[-8deg] rounded-xl border-4 border-amber-500/70 px-4 py-1 text-2xl font-black text-amber-600/80">
+        قفل
       </div>
-      {details.length > 0 && (
-        <ul className="w-full max-w-xs space-y-1.5 rounded-2xl border bg-card p-3 text-right text-sm">
-          {details.map((d) => (
-            <li key={d} className="flex items-start gap-2">
-              <Check className="mt-0.5 h-4 w-4 shrink-0 text-green-600" />
-              <span>{d}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-      <p className="text-xs text-muted-foreground">
-        {plans.length > 0
-          ? `با اشتراک ${plans.map((p) => p.name).join(" یا ")} باز می‌شود.`
-          : "برای باز شدن این بخش اشتراک مطب را ارتقا دهید."}
-      </p>
-      <Link href="/subscription">
-        <Button>مشاهده و خرید اشتراک</Button>
-      </Link>
+      <div className="sticky bottom-3 z-30 mx-auto mt-6 w-full max-w-md">
+        <div className="space-y-2.5 rounded-3xl border-2 border-amber-300 bg-card/95 p-3 shadow-2xl backdrop-blur sm:space-y-3 sm:p-4">
+          <div className="flex items-center gap-3">
+            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-amber-500 text-white shadow">
+              <Lock className="h-5 w-5" />
+            </span>
+            <div className="min-w-0">
+              <div className="truncate font-bold">«{label}» قفل است</div>
+              <div className="text-xs font-medium text-amber-700 dark:text-amber-400 sm:text-sm">تا اشتراک تهیه نکنید، این بخش قابل استفاده نیست.</div>
+            </div>
+          </div>
+          {details.length > 0 && (
+            <ul className="hidden space-y-1 text-sm sm:block">
+              {details.map((d) => (
+                <li key={d} className="flex items-start gap-2">
+                  <Check className="mt-0.5 h-4 w-4 shrink-0 text-green-600" />
+                  <span>{d}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {user?.role === "admin" ? (
+            <>
+              {plans.length > 0 && <p className="hidden text-xs text-muted-foreground sm:block">با اشتراک {plans.map((p) => `«${p.name}»`).join(" یا ")} باز می‌شود.</p>}
+              <Link href="/subscription">
+                <Button className="w-full"><Crown className="h-4 w-4" /> مشاهده و خرید اشتراک</Button>
+              </Link>
+            </>
+          ) : (
+            <p className="text-xs text-muted-foreground">برای باز شدن این بخش، مدیر مطب باید اشتراک تهیه کند.</p>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

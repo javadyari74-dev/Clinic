@@ -55,6 +55,28 @@ export function getClinicDb(tenantId: number): Promise<ClinicDb> {
   return entry;
 }
 
+let previewDb: Promise<ClinicDb> | null = null;
+export const previewDbPath = (): string => path.join(PLATFORM_DATA_DIR, "preview", "clinic.db");
+
+/**
+ * An empty clinic database shared by every clinic's "locked section" preview:
+ * a locked page is drawn with its real layout but reads from here, so it shows
+ * nothing of the clinic's own data and gives nothing of the locked feature away.
+ */
+export function getPreviewDb(): Promise<ClinicDb> {
+  if (!previewDb) {
+    previewDb = (async () => {
+      const dbPath = previewDbPath();
+      const db = openClinicDb(dbPath);
+      if (!migrationsFolder) throw new Error("migrations folder not configured");
+      await runWithClinicDb({ db, dbPath, tenantId: null }, () => prepareClinicDb(migrationsFolder, logger.child({ preview: true })));
+      return db;
+    })();
+    previewDb.catch(() => { previewDb = null; });
+  }
+  return previewDb;
+}
+
 /** Runs fn with `db` pointing at this clinic's database. */
 export async function withClinic<T>(tenantId: number, fn: () => Promise<T>): Promise<T> {
   const db = await getClinicDb(tenantId);

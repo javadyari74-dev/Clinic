@@ -17,7 +17,7 @@ import { nextSessionNumber } from "../lib/appointment-details";
 import { recordPayment, sendPaymentError } from "../routes/payments";
 import { userAccess, userHasPermission } from "../lib/auth";
 import { logger } from "../lib/logger";
-import { LOCKED_MESSAGE } from "./features";
+import { LOCKED_MESSAGE, isPreviewRead } from "./features";
 import {
   MAX_PHOTOS_PER_FIELD,
   PHOTO_NAME,
@@ -68,8 +68,20 @@ async function openSection(req: Request, res: Response): Promise<CustomSection |
     return null;
   }
   if (access === "locked") {
-    res.status(402).json({ code: "subscription_required", feature: `cs:${section!.key}`, error: LOCKED_MESSAGE, message: LOCKED_MESSAGE });
-    return null;
+    // پیش‌نمایش بخش قفل: صفحه با فهرست و آمار خالی کشیده می‌شود
+    const tail = req.path.split("/").slice(3).join("/");
+    if (isPreviewRead(req) && tail === "records") {
+      res.json({ data: [], total: 0, page: 1, pageSize: 20 });
+      return null;
+    }
+    if (isPreviewRead(req) && tail === "stats") {
+      res.json(sectionStats(section!, []));
+      return null;
+    }
+    if (!(isPreviewRead(req) && tail === "options")) {
+      res.status(402).json({ code: "subscription_required", feature: `cs:${section!.key}`, error: LOCKED_MESSAGE, message: LOCKED_MESSAGE });
+      return null;
+    }
   }
   const user = await currentAccess(req);
   if (!user || !userHasPermission(user, sectionPermission(section!.key))) {

@@ -15,7 +15,7 @@ import { ErrorBoundary } from "@/components/error-boundary";
 import { AuthProvider, useAuth, type Permission } from "@/hooks/use-auth";
 import { pageLoaders, prefetchCommonRoutes } from "@/lib/page-loaders";
 import { PERMISSION_FEATURE, useFeatureLock, useClinicName, usePlatformInfo } from "@/hooks/use-platform";
-import { LockedFeature } from "@/components/locked-feature";
+import { LockedPreview } from "@/components/locked-feature";
 
 const NotFound = lazy(pageLoaders.notFound);
 const Login = lazy(pageLoaders.login);
@@ -130,7 +130,7 @@ function Protected({
   );
   // نسخهٔ آنلاین: بخشی که در اشتراک مطب نیست
   const feature = needs ?? (permission ? PERMISSION_FEATURE[permission] : undefined);
-  if (allowed && feature && isLocked(feature)) return <LockedFeature feature={feature} />;
+  if (allowed && feature && isLocked(feature)) return <LockedPreview feature={feature}>{children}</LockedPreview>;
   if (allowed) return <>{children}</>;
   if (fallback) return <Redirect to={fallback} />;
   return (

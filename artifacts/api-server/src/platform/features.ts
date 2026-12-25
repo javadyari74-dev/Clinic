@@ -7,12 +7,12 @@
 // permission rules in routes/index.ts). A rule with feature null keeps that
 // path free: reads that other, free pages need (pick lists, the dashboard
 // chart, "is payment SMS on?") must keep working when a section is locked.
-import type { RequestHandler } from "express";
-import { currentTenantId, db, isMultiTenant, usersTable } from "@workspace/db";
+import type { Request, RequestHandler } from "express";
+import { currentTenantId, db, isMultiTenant, runWithClinicDb, usersTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import { matchesPattern } from "../lib/path-pattern";
 import { effectivePlan } from "./plans";
-import { getTenant } from "./tenants";
+import { getPreviewDb, getTenant, previewDbPath } from "./tenants";
 
 type FeatureRule = { pattern: string; methods?: string[]; feature: string | null };
 
@@ -62,6 +62,25 @@ export function featureFor(method: string, path: string): string | null {
   return rule?.feature ?? null;
 }
 
+/** Sent by the app while it draws a locked page under its lock. */
+export const PREVIEW_HEADER = "x-feature-preview";
+
+/** A read made by a locked page's preview. */
+export function isPreviewRead(req: Request): boolean {
+  return READ.includes(req.method.toUpperCase()) && req.get(PREVIEW_HEADER) === "1";
+}
+
+/**
+ * Reads of a locked page's preview run against the empty preview database
+ * (mounted after the permission checks, which need the clinic's own users).
+ */
+export const featurePreviewDb: RequestHandler = (_req, res, next) => {
+  if (!res.locals.featurePreview) return next();
+  getPreviewDb()
+    .then((pdb) => runWithClinicDb({ db: pdb, dbPath: previewDbPath(), tenantId: currentTenantId() }, next))
+    .catch(next);
+};
+
 export const LOCKED_MESSAGE = "این امکان در اشتراک فعلی مطب فعال نیست";
 
 export const featureGate: RequestHandler = (req, res, next) => {
@@ -78,6 +97,10 @@ export const featureGate: RequestHandler = (req, res, next) => {
     }
     const eff = await effectivePlan(tenant);
     if (!eff.features.has(feature)) {
+      if (feature !== "multi_user" && isPreviewRead(req)) {
+        res.locals.featurePreview = true;
+        return next();
+      }
       res.status(402).json({ code: "subscription_required", feature, error: LOCKED_MESSAGE, message: LOCKED_MESSAGE });
       return;
     }
