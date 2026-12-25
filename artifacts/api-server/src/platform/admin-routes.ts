@@ -3,8 +3,8 @@
 import { Router, type IRouter, type Request, type Response, type NextFunction } from "express";
 import jwt from "jsonwebtoken";
 import bcrypt from "bcryptjs";
-import { sql } from "drizzle-orm";
-import { db, patientsTable, appointmentsTable } from "@workspace/db";
+import { eq, sql } from "drizzle-orm";
+import { db, patientsTable, appointmentsTable, usersTable } from "@workspace/db";
 import { logger } from "../lib/logger";
 import { SMS_SETTING_KEYS } from "../lib/sms";
 import { OWNER_REPORT_KEYS } from "../lib/owner-report";
@@ -139,13 +139,59 @@ router.get("/platform-admin/tenants", async (req, res) => {
   res.json(await Promise.all(rows.map(tenantSummary)));
 });
 
-// A clinic created for a customer: they log in with this mobile number and an SMS code.
+// رمز ورود مدیر مطب را مالک سامانه تعیین می‌کند (وقتی پیامک کد نمی‌رسد، یا مشتری رمز را فراموش کرده).
+// مدیر مطب در صفحهٔ ورود، تب «ورود با رمز»، با کد مطب + نام کاربری (موبایلش) + این رمز وارد می‌شود.
+const DESKTOP_DEFAULT_PASSWORD = "admin123";
+function ownerPasswordError(password: string): string | null {
+  if (password.length < 8 || password.length > 64) return "رمز باید دست‌کم ۸ حرف باشد";
+  if (password === DESKTOP_DEFAULT_PASSWORD) return "این رمز پیش‌فرض است و در نسخهٔ آنلاین پذیرفته نمی‌شود";
+  return null;
+}
+
+async function setOwnerPassword(t: TenantRow, password: string): Promise<string> {
+  const hash = await bcrypt.hash(password, 10);
+  const username = await withClinic(t.id, async () => {
+    let user = t.owner_user_id ? await db.select().from(usersTable).where(eq(usersTable.id, Number(t.owner_user_id))).get() : undefined;
+    if (!user) user = await db.select().from(usersTable).where(eq(usersTable.username, t.owner_phone)).get();
+    if (user) {
+      await db.update(usersTable).set({ password: hash, isActive: true, role: "admin" }).where(eq(usersTable.id, user.id)).run();
+      return { id: user.id, username: user.username };
+    }
+    const [created] = await db
+      .insert(usersTable)
+      .values({ username: t.owner_phone, password: hash, role: "admin", permissions: "[]", isActive: true })
+      .returning();
+    return { id: created.id, username: created.username };
+  });
+  if (Number(t.owner_user_id) !== username.id) await exec("UPDATE tenants SET owner_user_id = ? WHERE id = ?", [username.id, t.id]);
+  return username.username;
+}
+
+router.post("/platform-admin/tenants/:id/owner-password", async (req, res) => {
+  const t = await getTenant(Number(req.params.id));
+  if (!t) return void res.status(404).json({ message: "مطب پیدا نشد" });
+  const password = String(req.body?.password ?? "");
+  const error = ownerPasswordError(password);
+  if (error) return void res.status(400).json({ message: error });
+  const username = await setOwnerPassword(t, password);
+  const admin = (req as Request & { platformAdmin?: string }).platformAdmin;
+  await exec("INSERT INTO subscription_events (tenant_id, plan_key, source, note) VALUES (?, ?, 'admin', ?)", [
+    t.id, t.plan_key, `رمز مدیر مطب توسط ${admin} تعیین شد`,
+  ]);
+  res.json({ code: t.code, username });
+});
+
+// A clinic created for a customer: they log in with this mobile number and an SMS code,
+// or, if a password is given here, with the clinic code + their mobile number + that password.
 router.post("/platform-admin/tenants", async (req, res) => {
   const name = String(req.body?.name ?? "").trim();
   const phone = normalizePhone(String(req.body?.ownerPhone ?? "").replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))));
   if (name.length < 2 || name.length > 80) return void res.status(400).json({ message: "نام مطب را وارد کنید (۲ تا ۸۰ حرف)" });
   if (!phone) return void res.status(400).json({ message: "شمارهٔ موبایل مدیر مطب معتبر نیست" });
   if (await getTenantByOwnerPhone(phone)) return void res.status(409).json({ message: "برای این شماره قبلاً مطب ثبت شده است" });
+  const password = req.body?.password ? String(req.body.password) : "";
+  const passwordError = password ? ownerPasswordError(password) : null;
+  if (passwordError) return void res.status(400).json({ message: passwordError });
   const admin = (req as Request & { platformAdmin?: string }).platformAdmin;
   let tenant: TenantRow;
   try {
@@ -158,7 +204,8 @@ router.post("/platform-admin/tenants", async (req, res) => {
     tenant.id,
     `ساخته‌شده توسط ${admin}`,
   ]);
-  res.status(201).json(await tenantSummary(tenant));
+  const ownerUsername = password ? await setOwnerPassword(tenant, password) : tenant.owner_phone;
+  res.status(201).json({ ...(await tenantSummary(tenant)), ownerUsername });
 });
 
 router.get("/platform-admin/stats", async (_req, res) => {

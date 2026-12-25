@@ -428,6 +428,33 @@ describe("platform admin management", () => {
     expect(v.body.clinic.name).toBe("مطب مشتری");
   });
 
+  it("creates a clinic with a password, so its owner can log in without any SMS", async () => {
+    const t = await adminLogin();
+    expect((await api("POST", "/platform-admin/tenants", { name: "کوتاه", ownerPhone: "09120000044", password: "123" }, t)).status).toBe(400);
+    expect((await api("POST", "/platform-admin/tenants", { name: "پیش‌فرض", ownerPhone: "09120000044", password: "admin123" }, t)).status).toBe(400);
+    const r = await api("POST", "/platform-admin/tenants", { name: "کلینیک رز", ownerPhone: "09120000044", password: "rose-2024" }, t);
+    expect(r.status).toBe(201);
+    expect(r.body.ownerUsername).toBe("09120000044");
+    const login = await api("POST", "/auth/login", { clinicCode: r.body.code, username: "09120000044", password: "rose-2024" });
+    expect(login.status).toBe(200);
+    expect(login.body.user.role).toBe("admin");
+    // the clinic is the customer's: other clinics' codes don't open it
+    expect((await api("POST", "/auth/login", { clinicCode: clinicA.clinic.code, username: "09120000044", password: "rose-2024" })).status).toBe(401);
+
+    // forgotten password: the owner of the platform sets a new one; the old one stops working
+    expect((await api("POST", `/platform-admin/tenants/${r.body.id}/owner-password`, { password: "new-pass-99" }, clinicA.token)).status).toBe(401);
+    const reset = await api("POST", `/platform-admin/tenants/${r.body.id}/owner-password`, { password: "new-pass-99" }, t);
+    expect(reset.status).toBe(200);
+    expect(reset.body).toEqual({ code: r.body.code, username: "09120000044" });
+    expect((await api("POST", "/auth/login", { clinicCode: r.body.code, username: "09120000044", password: "rose-2024" })).status).toBe(401);
+    expect((await api("POST", "/auth/login", { clinicCode: r.body.code, username: "09120000044", password: "new-pass-99" })).status).toBe(200);
+    // a clinic made without a password (sign-up by SMS) can be given one later
+    const a = (await store.q1<{ id: number }>("SELECT id FROM tenants WHERE code = ?", [clinicA.clinic.code]))!;
+    const forA = await api("POST", `/platform-admin/tenants/${a.id}/owner-password`, { password: "clinic-a-pass" }, t);
+    expect(forA.status).toBe(200);
+    expect((await api("POST", "/auth/login", { clinicCode: clinicA.clinic.code, username: forA.body.username, password: "clinic-a-pass" })).status).toBe(200);
+  });
+
   it("adds and removes other admins; a removed admin is locked out at once", async () => {
     const t = await adminLogin();
     expect((await api("POST", "/platform-admin/admins", { username: "support", password: "short" }, t)).status).toBe(400);

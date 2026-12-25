@@ -17,7 +17,7 @@ import { useToast } from "@/hooks/use-toast";
 import { fetchJson, FEATURE_LABELS } from "@/hooks/use-platform";
 import { formatShamsiDate, toPersianDigits } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { AlertTriangle, Building2, ChevronLeft, ChevronRight, Crown, LayoutGrid, LogOut, Megaphone, MessageSquare, Plus, Search, Settings, ShieldCheck, Trash2, Wallet } from "lucide-react";
+import { AlertTriangle, Building2, ChevronLeft, ChevronRight, Copy, Crown, KeyRound, LayoutGrid, LogOut, Megaphone, MessageSquare, Plus, Search, Settings, ShieldCheck, Trash2, Wallet } from "lucide-react";
 import { MenuTab, SectionsTab } from "./platform-admin-sections";
 import { AnnouncementsTab, BackupsCard, SalesTab } from "./platform-admin-business";
 
@@ -193,6 +193,7 @@ function Stat({ label, value }: { label: string; value: number | undefined }) {
 }
 
 function TenantsTab({ api }: { api: Api }) {
+  const [creds, setCreds] = useState<OwnerCredentials | null>(null);
   const [q, setQ] = useState("");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
@@ -286,27 +287,128 @@ function TenantsTab({ api }: { api: Api }) {
           </Button>
         </div>
       </div>
-      <TenantDialog api={api} id={openId} onClose={() => setOpenId(null)} />
-      <NewTenantDialog api={api} open={creating} onClose={() => setCreating(false)} onCreated={(id) => { setCreating(false); setOpenId(id); }} />
+      <TenantDialog api={api} id={openId} onClose={() => setOpenId(null)} onCredentials={setCreds} />
+      <NewTenantDialog
+        api={api}
+        open={creating}
+        onClose={() => setCreating(false)}
+        onCreated={(id, c) => { setCreating(false); if (c) setCreds(c); else setOpenId(id); }}
+      />
+      <CredentialsDialog creds={creds} onClose={() => setCreds(null)} />
     </div>
   );
 }
 
-function NewTenantDialog({ api, open, onClose, onCreated }: { api: Api; open: boolean; onClose: () => void; onCreated: (id: number) => void }) {
+// ── ورود مدیر مطب با رمز (بدون پیامک) ───────────────────────────────────────────
+interface OwnerCredentials { name: string; code: string; username: string; password: string }
+
+/** رمز ۸ حرفی که روی گوشی راحت تایپ شود (بدون حروف و اعداد شبیه به هم مثل l/1 و o/0). */
+function makePassword(): string {
+  const letters = "abcdefghjkmnpqrstuvwxyz";
+  const digits = "23456789";
+  const pick = (set: string, n: number) => {
+    const bytes = crypto.getRandomValues(new Uint8Array(n));
+    return Array.from(bytes, (b) => set[b % set.length]).join("");
+  };
+  return pick(letters, 4) + pick(digits, 4);
+}
+
+/** کپی متن؛ روی http (آی‌پی بدون دامنه) clipboard مرورگر در دسترس نیست، پس روش قدیمی هم امتحان می‌شود. */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (window.isSecureContext && navigator.clipboard) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch { /* روش قدیمی */ }
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.setAttribute("readonly", "");
+  area.style.position = "fixed";
+  area.style.opacity = "0";
+  document.body.appendChild(area);
+  area.select();
+  area.setSelectionRange(0, text.length);
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch { ok = false; }
+  area.remove();
+  return ok;
+}
+
+function credentialsMessage(c: OwnerCredentials): string {
+  return [
+    `ورود به نرم‌افزار «${c.name}»`,
+    `آدرس: ${window.location.origin}`,
+    "در صفحهٔ ورود، تب «ورود با رمز» را بزنید:",
+    `کد مطب: ${c.code}`,
+    `نام کاربری: ${c.username}`,
+    `رمز: ${c.password}`,
+    "لطفاً این رمز را به کسی ندهید.",
+  ].join("\n");
+}
+
+function CredentialsDialog({ creds, onClose }: { creds: OwnerCredentials | null; onClose: () => void }) {
+  const { toast } = useToast();
+  const text = creds ? credentialsMessage(creds) : "";
+  return (
+    <Dialog open={creds !== null} onOpenChange={(o) => { if (!o) onClose(); }}>
+      <DialogContent className="max-w-sm" dir="rtl">
+        <DialogHeader>
+          <DialogTitle>اطلاعات ورود مدیر مطب</DialogTitle>
+        </DialogHeader>
+        <p className="text-xs text-muted-foreground">
+          این متن را کپی کنید و در پیام‌رسان برای مدیر مطب بفرستید. رمز فقط همین یک بار نمایش داده می‌شود؛ اگر گم شد، رمز تازه بسازید.
+        </p>
+        <pre className="select-all whitespace-pre-wrap rounded-lg border font-sans bg-muted/50 p-3 text-sm leading-7" data-testid="owner-credentials">{text}</pre>
+        <DialogFooter className="gap-2">
+          <Button
+            onClick={async () => {
+              const ok = await copyText(text);
+              toast(ok ? { title: "کپی شد" } : { title: "کپی نشد؛ متن را نگه دارید و دستی کپی کنید", variant: "destructive" });
+            }}
+          >
+            <Copy className="size-4" /> کپی متن
+          </Button>
+          <Button variant="ghost" onClick={onClose}>بستن</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function OwnerPasswordInput({ value, onChange, id }: { value: string; onChange: (v: string) => void; id: string }) {
+  return (
+    <div className="flex min-w-0 gap-2">
+      <Input id={id} value={value} onChange={(e) => onChange(e.target.value)} dir="ltr" className="min-w-0 flex-1 font-mono" placeholder="حداقل ۸ حرف" minLength={8} maxLength={64} autoComplete="off" />
+      <Button type="button" variant="outline" size="sm" className="h-9 shrink-0" onClick={() => onChange(makePassword())}>
+        <KeyRound className="size-4" /> ساخت رمز
+      </Button>
+    </div>
+  );
+}
+
+function NewTenantDialog({ api, open, onClose, onCreated }: {
+  api: Api; open: boolean; onClose: () => void; onCreated: (id: number, creds: OwnerCredentials | null) => void;
+}) {
   const { toast } = useToast();
   const qc = useQueryClient();
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
+  const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
-  useEffect(() => { if (open) { setName(""); setPhone(""); } }, [open]);
+  useEffect(() => { if (open) { setName(""); setPhone(""); setPassword(makePassword()); } }, [open]);
   async function create(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
     try {
-      const t = await api.call<Tenant>("/tenants", { method: "POST", body: JSON.stringify({ name, ownerPhone: phone }) });
+      const pass = password.trim();
+      const t = await api.call<Tenant & { ownerUsername: string }>("/tenants", {
+        method: "POST",
+        body: JSON.stringify({ name, ownerPhone: phone, ...(pass ? { password: pass } : {}) }),
+      });
       await qc.invalidateQueries({ queryKey: ["pa"] });
       toast({ title: `مطب ساخته شد — کد مطب: ${t.code}` });
-      onCreated(t.id);
+      onCreated(t.id, pass ? { name: t.name, code: t.code, username: t.ownerUsername, password: pass } : null);
     } catch (err) {
       toast({ title: "ساخته نشد", description: err instanceof Error ? err.message : undefined, variant: "destructive" });
     } finally {
@@ -315,7 +417,7 @@ function NewTenantDialog({ api, open, onClose, onCreated }: { api: Api; open: bo
   }
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
-      <DialogContent className="max-w-sm" dir="rtl">
+      <DialogContent className="max-w-sm overflow-hidden" dir="rtl">
         <DialogHeader>
           <DialogTitle>ساخت مطب برای مشتری</DialogTitle>
         </DialogHeader>
@@ -328,8 +430,13 @@ function NewTenantDialog({ api, open, onClose, onCreated }: { api: Api; open: bo
             <Label htmlFor="nt-phone">موبایل مدیر مطب</Label>
             <Input id="nt-phone" value={phone} onChange={(e) => setPhone(e.target.value)} required dir="ltr" placeholder="09xxxxxxxxx" />
           </div>
+          <div className="space-y-1">
+            <Label htmlFor="nt-pass">رمز ورود مدیر مطب</Label>
+            <OwnerPasswordInput id="nt-pass" value={password} onChange={setPassword} />
+          </div>
           <p className="text-xs text-muted-foreground">
-            مدیر مطب با همین شماره و کد پیامکی وارد می‌شود. بعد از ساخت می‌توانید به آن اشتراک بدهید.
+            مدیر مطب با کد مطب + موبایلش (نام کاربری) + این رمز از تب «ورود با رمز» وارد می‌شود؛ کد پیامکی هم با همین شماره کار می‌کند.
+            اگر رمز را خالی بگذارید، فقط با کد پیامکی می‌تواند وارد شود. بعد از ساخت می‌توانید به آن اشتراک بدهید.
           </p>
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={onClose}>انصراف</Button>
@@ -341,7 +448,9 @@ function NewTenantDialog({ api, open, onClose, onCreated }: { api: Api; open: bo
   );
 }
 
-function TenantDialog({ api, id, onClose }: { api: Api; id: number | null; onClose: () => void }) {
+function TenantDialog({ api, id, onClose, onCredentials }: {
+  api: Api; id: number | null; onClose: () => void; onCredentials: (c: OwnerCredentials) => void;
+}) {
   const { toast } = useToast();
   const qc = useQueryClient();
   const detail = useQuery({
@@ -355,8 +464,10 @@ function TenantDialog({ api, id, onClose }: { api: Api; id: number | null; onClo
   const [note, setNote] = useState("");
   const [notes, setNotes] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [ownerPass, setOwnerPass] = useState("");
   const t = detail.data;
   useEffect(() => {
+    setOwnerPass("");
     setPlanKey("");
     setNote("");
     setNotes(null);
@@ -374,6 +485,23 @@ function TenantDialog({ api, id, onClose }: { api: Api; id: number | null; onClo
       toast({ title: message });
     } catch (err) {
       toast({ title: "ذخیره نشد", description: err instanceof Error ? err.message : undefined, variant: "destructive" });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function setPassword() {
+    if (!t) return;
+    const password = ownerPass.trim();
+    setBusy(true);
+    try {
+      const r = await api.call<{ code: string; username: string }>(`/tenants/${id}/owner-password`, { method: "POST", body: JSON.stringify({ password }) });
+      setOwnerPass("");
+      await qc.invalidateQueries({ queryKey: ["pa", "tenant", id] });
+      onClose();
+      onCredentials({ name: t.name, code: r.code, username: r.username, password });
+    } catch (err) {
+      toast({ title: "رمز تعیین نشد", description: err instanceof Error ? err.message : undefined, variant: "destructive" });
     } finally {
       setBusy(false);
     }
@@ -429,6 +557,15 @@ function TenantDialog({ api, id, onClose }: { api: Api; id: number | null; onClo
                   </Button>
                 )}
               </div>
+            </div>
+
+            <div className="rounded-lg border p-3 space-y-2">
+              <div className="font-medium">رمز ورود مدیر مطب</div>
+              <p className="text-xs text-muted-foreground">برای ورود بدون پیامک، یا وقتی مدیر مطب رمزش را فراموش کرده. رمز قبلی دیگر کار نمی‌کند.</p>
+              <OwnerPasswordInput id="pa-owner-pass" value={ownerPass} onChange={setOwnerPass} />
+              <Button size="sm" variant="outline" disabled={busy || ownerPass.trim().length < 8} onClick={setPassword}>
+                تعیین رمز و نمایش اطلاعات ورود
+              </Button>
             </div>
 
             <div className="space-y-1">

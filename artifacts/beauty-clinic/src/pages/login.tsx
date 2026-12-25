@@ -64,7 +64,7 @@ function PasswordLogin({ withClinicCode }: { withClinicCode: boolean }) {
     setError(null);
     try {
       const code = toLatinDigits(clinicCode).trim();
-      await login(username, password, withClinicCode ? code : undefined);
+      await login(toLatinDigits(username).trim(), password, withClinicCode ? code : undefined);
       if (withClinicCode) localStorage.setItem(CLINIC_CODE_KEY, code);
       setLocation("/");
     } catch (err: unknown) {
@@ -82,7 +82,7 @@ function PasswordLogin({ withClinicCode }: { withClinicCode: boolean }) {
             inputMode="numeric"
             value={clinicCode}
             onChange={(e) => setClinicCode(e.target.value)}
-            placeholder="کد ۶ رقمی که مدیر مطب به شما داده"
+            placeholder="کد ۶ رقمی مطب"
             required
             className="text-right"
             dir="ltr"
@@ -96,7 +96,7 @@ function PasswordLogin({ withClinicCode }: { withClinicCode: boolean }) {
           type="text"
           value={username}
           onChange={(e) => setUsername(e.target.value)}
-          placeholder="نام کاربری را وارد کنید"
+          placeholder={withClinicCode ? "مدیر مطب: شمارهٔ موبایل" : "نام کاربری را وارد کنید"}
           required
           autoFocus={!withClinicCode}
           className="text-right"
@@ -338,8 +338,8 @@ export default function Login() {
   }
 
   const tabs = [
-    { key: "owner" as const, label: "مدیر مطب", icon: Smartphone },
-    { key: "staff" as const, label: "کارمند", icon: Users },
+    { key: "owner" as const, label: "ورود با پیامک", icon: Smartphone },
+    { key: "staff" as const, label: "ورود با رمز", icon: Users },
   ];
   return (
     <Shell title={info.data.appName ?? ""} subtitle="ورود یا ثبت‌نام مطب">
