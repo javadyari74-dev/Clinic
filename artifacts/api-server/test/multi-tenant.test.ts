@@ -188,6 +188,24 @@ describe("each clinic sees only its own data", () => {
     expect(noClinic.status).toBe(400);
   });
 
+  it("refuses the desktop's default admin password online (it arrives with a laptop backup)", async () => {
+    const bcrypt = (await import("bcryptjs")).default;
+    const tenants = await import("../src/platform/tenants");
+    const { db, usersTable } = await import("@workspace/db");
+    const a = (await store.q1<{ id: number }>("SELECT id FROM tenants WHERE code = ?", [clinicA.clinic.code]))!;
+    await tenants.withClinic(a.id, async () => {
+      await db.insert(usersTable).values({ username: "admin", password: await bcrypt.hash("admin123", 10), role: "admin", permissions: "[]", isActive: true });
+    });
+    const r = await api("POST", "/auth/login", { clinicCode: clinicA.clinic.code, username: "admin", password: "admin123" });
+    expect(r.status).toBe(403);
+    expect(r.body.code).toBe("default_password");
+    expect(r.body.token).toBeUndefined();
+    await tenants.withClinic(a.id, async () => {
+      const { eq } = await import("drizzle-orm");
+      await db.delete(usersTable).where(eq(usersTable.username, "admin"));
+    });
+  });
+
   it("rejects a token without a clinic", async () => {
     const auth = await import("../src/lib/auth");
     const stray = auth.signToken({ sub: 1, username: "x", role: "admin", permissions: [] });

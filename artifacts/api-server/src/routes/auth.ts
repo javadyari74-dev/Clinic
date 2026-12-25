@@ -1,10 +1,13 @@
 import { Router } from "express";
 import bcrypt from "bcryptjs";
 import { and, eq, ne } from "drizzle-orm";
-import { db, usersTable, currentTenantId } from "@workspace/db";
+import { db, usersTable, currentTenantId, isMultiTenant } from "@workspace/db";
 import { signToken, requireAuth, requireAdmin } from "../lib/auth";
 
 const router = Router();
+
+/** رمزی که نسخهٔ دسکتاپ بار اول برای کاربر admin می‌گذارد (lib/seed.ts) */
+const DESKTOP_DEFAULT_PASSWORD = "admin123";
 
 const ROLES = ["admin", "staff", "laser_operator"] as const;
 type Role = (typeof ROLES)[number];
@@ -25,6 +28,12 @@ router.post("/auth/login", async (req, res) => {
   const valid = await bcrypt.compare(password, user.password);
   if (!valid) {
     res.status(401).json({ message: "نام کاربری یا رمز عبور اشتباه است" });
+    return;
+  }
+  // نسخهٔ آنلاین: رمز پیش‌فرض نسخهٔ دسکتاپ (که با بازیابی پشتیبان لپ‌تاپ می‌آید) برای ورود از اینترنت
+  // پذیرفته نمی‌شود؛ هر کس کد مطب را بداند می‌توانست با آن وارد شود
+  if (isMultiTenant() && password === DESKTOP_DEFAULT_PASSWORD) {
+    res.status(403).json({ code: "default_password", message: "این کاربر هنوز رمز پیش‌فرض دارد و در نسخهٔ آنلاین با آن نمی‌شود وارد شد؛ مدیر مطب (با کد پیامکی) از بخش کاربران رمز این کاربر را عوض کند" });
     return;
   }
   const permissions = JSON.parse(user.permissions ?? "[]");
