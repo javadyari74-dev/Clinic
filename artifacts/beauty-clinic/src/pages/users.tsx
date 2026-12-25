@@ -1,4 +1,5 @@
 import { PageHeader } from "@/components/page-header";
+import { usePlatformInfo } from "@/hooks/use-platform";
 import { UserCog } from "lucide-react";
 import { useState } from "react";
 import { useAuth, Permission } from "@/hooks/use-auth";
@@ -95,6 +96,7 @@ function UserFormDialog({
   isLoading: boolean;
 }) {
   const [username, setUsername] = useState(initial?.username ?? "");
+  const online = Boolean(usePlatformInfo().data?.multiTenant);
   const [password, setPassword] = useState("");
   const [role, setRole] = useState<"admin" | "staff" | "laser_operator">(initial?.role ?? "staff");
   const [permissions, setPermissions] = useState<Permission[]>(initial?.permissions ?? []);
@@ -124,7 +126,8 @@ function UserFormDialog({
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
               <Label>نام کاربری</Label>
-              <Input value={username} onChange={e => setUsername(e.target.value)} placeholder="username" />
+              <Input value={username} onChange={e => setUsername(e.target.value)} placeholder={online ? "مثلاً noor.mona" : "username"} dir="ltr" />
+              {online && <p className="text-[11px] text-muted-foreground">کارمند فقط با همین نام کاربری و رمز وارد می‌شود. نام کاربری در کل سامانه یکتاست؛ بهتر است اول آن نام مطب باشد.</p>}
             </div>
             <div className="space-y-1">
               <Label>{initial ? "رمز جدید (اختیاری)" : "رمز عبور"}</Label>

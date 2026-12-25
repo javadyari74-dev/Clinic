@@ -13,6 +13,7 @@ import { CREDIT_KEYS, PLATFORM_SMS_KEYS, checkPanelCredit, creditStatus, otpRout
 import { OTP_LAST_ERROR_KEY } from "./otp";
 import { createTenant, getTenant, getTenantByOwnerPhone, withClinic, type TenantRow } from "./tenants";
 import { addSmsExtra, applyWelcomeOffer } from "./extras";
+import { refreshTenantLogins } from "./logins";
 import { exec, getPlatformSetting, q, q1, setPlatformSetting } from "./store";
 import { normalizePhone, sendWithPanel } from "../lib/sms";
 
@@ -177,6 +178,7 @@ router.post("/platform-admin/tenants/:id/owner-password", async (req, res) => {
   const error = ownerPasswordError(password);
   if (error) return void res.status(400).json({ message: error });
   const username = await setOwnerPassword(t, password);
+  await refreshTenantLogins(t.id).catch(() => {});
   const admin = (req as Request & { platformAdmin?: string }).platformAdmin;
   await exec("INSERT INTO subscription_events (tenant_id, plan_key, source, note) VALUES (?, ?, 'admin', ?)", [
     t.id, t.plan_key, `رمز مدیر مطب توسط ${admin} تعیین شد`,
@@ -208,6 +210,7 @@ router.post("/platform-admin/tenants", async (req, res) => {
     `ساخته‌شده توسط ${admin}`,
   ]);
   const ownerUsername = password ? await setOwnerPassword(tenant, password) : tenant.owner_phone;
+  await refreshTenantLogins(tenant.id).catch(() => {});
   // دورهٔ رایگان خوش‌آمد، مگر مدیر سامانه تیکش را برداشته باشد
   if (req.body?.welcomeOffer !== false) await applyWelcomeOffer(tenant);
   res.status(201).json({ ...(await tenantSummary((await getTenant(tenant.id))!)), ownerUsername });

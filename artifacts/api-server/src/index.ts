@@ -48,11 +48,14 @@ async function preparePlatform(): Promise<void> {
   const { runSectionReminders } = await import("./platform/section-reminders");
   const { startNightlyBackups } = await import("./platform/backups");
   await ensurePlatformSchema();
+  const { ensureLoginsSchema, backfillLogins } = await import("./platform/logins");
+  await ensureLoginsSchema();
   await ensureSectionsSchema();
   await ensureExtrasSchema();
   await seedDefaultPlans();
   await ensurePlatformAdmin();
   setMigrationsFolder(migrationsFolder);
+  void backfillLogins().catch((err) => logger.warn({ err }, "Could not index clinic users"));
   installCentralSmsHooks();
   setClinicIterator(forEachActiveClinic);
   addClinicSmsJob({ name: "section-reminders", run: () => runSectionReminders() });

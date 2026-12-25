@@ -53,6 +53,7 @@ beforeAll(async () => {
   const admin = await import("../src/platform/admin-routes");
   otp = await import("../src/platform/otp");
   await store.ensurePlatformSchema();
+  await (await import("../src/platform/logins")).ensureLoginsSchema();
   await (await import("../src/platform/sections")).ensureSectionsSchema();
   await (await import("../src/platform/extras")).ensureExtrasSchema();
   await plans.seedDefaultPlans();

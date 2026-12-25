@@ -3,6 +3,7 @@ import { requireAuth, requireAdmin, requirePermission } from "../lib/auth";
 import { runWithActor } from "../lib/activity";
 import { matchesPattern } from "../lib/path-pattern";
 import { featureGate, featurePreviewDb } from "../platform/features";
+import { loginIndexGuard } from "../platform/logins";
 import healthRouter from "./health";
 import authRouter from "./auth";
 import clientErrorsRouter from "./client-errors";
@@ -42,6 +43,8 @@ router.use(healthRouter);
 // نسخهٔ آنلاین: امکاناتی که در اشتراک مطب نیست (۴۰۲). در نسخهٔ تک‌مطبی کاری نمی‌کند.
 // (پیش از authRouter تا ساخت کاربر جدید هم مشمول سقف کاربران شود.)
 router.use(featureGate);
+// نسخهٔ آنلاین: نام کاربری در کل سامانه یکتا (ورود بدون کد مطب)
+router.use(loginIndexGuard);
 router.use(authRouter);
 router.use(clientErrorsRouter);
 

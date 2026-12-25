@@ -9,6 +9,7 @@ import { signToken, verifyToken, requireAuth, requireAdmin } from "../lib/auth";
 import { normalizePhone } from "../lib/sms";
 import { logger } from "../lib/logger";
 import { FEATURES, effectivePlan, isOnSale, listPlans } from "./plans";
+import { findLoginTenant, refreshTenantLogins } from "./logins";
 import { smsUsedThisMonth } from "./central-sms";
 import { requestOtp, verifyOtp } from "./otp";
 import { createTenant, getClinicDb, getTenant, getTenantByCode, getTenantByOwnerPhone, clinicDbPath, touchTenant, type TenantRow } from "./tenants";
@@ -49,16 +50,28 @@ export const resolveClinic: RequestHandler = (req, res, next) => {
     }
     if (tenantId === null && req.path === "/auth/login" && req.method === "POST") {
       const code = toLatinDigits(String(req.body?.clinicCode ?? "")).trim();
-      if (!code) {
-        res.status(400).json({ message: "کد مطب را وارد کنید" });
-        return;
+      if (code) {
+        const tenant = await getTenantByCode(code);
+        if (!tenant) {
+          res.status(401).json({ message: "کد مطب، نام کاربری یا رمز عبور اشتباه است" });
+          return;
+        }
+        tenantId = tenant.id;
+      } else {
+        // بدون کد مطب: مطب از روی نام کاربری و رمز پیدا می‌شود
+        const username = toLatinDigits(String(req.body?.username ?? "")).trim();
+        if (req.body) req.body.username = username;
+        const match = await findLoginTenant(username, String(req.body?.password ?? ""));
+        if (match.kind === "none") {
+          res.status(401).json({ message: "نام کاربری یا رمز عبور اشتباه است" });
+          return;
+        }
+        if (match.kind === "many") {
+          res.status(409).json({ code: "clinic_code_required", message: "این نام کاربری در بیش از یک مطب هست؛ کد مطب را هم وارد کنید" });
+          return;
+        }
+        tenantId = match.tenantId;
       }
-      const tenant = await getTenantByCode(code);
-      if (!tenant) {
-        res.status(401).json({ message: "کد مطب، نام کاربری یا رمز عبور اشتباه است" });
-        return;
-      }
-      tenantId = tenant.id;
     }
     if (tenantId === null) return next();
     const tenant = await getTenant(tenantId);
@@ -184,6 +197,7 @@ router.post("/platform/signup", async (req, res) => {
   let tenant: TenantRow;
   try {
     tenant = await createTenant({ name, ownerPhone: phone });
+    await refreshTenantLogins(tenant.id).catch(() => {});
   } catch (err) {
     logger.error({ err }, "Clinic sign-up failed");
     res.status(500).json({ message: "ثبت مطب انجام نشد؛ دوباره تلاش کنید" });

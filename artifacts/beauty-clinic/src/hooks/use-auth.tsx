@@ -74,7 +74,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        throw new Error(data.message || data.error || "نام کاربری یا رمز عبور اشتباه است");
+        const err = new Error(data.message || data.error || "نام کاربری یا رمز عبور اشتباه است") as Error & { code?: string };
+        err.code = data.code;
+        throw err;
       }
       const { token: newToken } = await res.json();
       localStorage.setItem(TOKEN_KEY, newToken);

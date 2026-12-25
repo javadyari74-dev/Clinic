@@ -11,6 +11,8 @@ import { Sparkles, Eye, EyeOff, Smartphone, Users, Gift } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const CLINIC_CODE_KEY = "clinic_code";
+/** The login tab this device used last (password login: open on that tab next time) */
+const LOGIN_TAB_KEY = "clinic_login_tab";
 
 const toLatinDigits = (s: string) =>
   s.replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
@@ -55,6 +57,9 @@ function PasswordLogin({ withClinicCode }: { withClinicCode: boolean }) {
   const { login, isLoading } = useAuth();
   const [, setLocation] = useLocation();
   const [clinicCode, setClinicCode] = useState(() => localStorage.getItem(CLINIC_CODE_KEY) ?? "");
+  // نسخهٔ آنلاین: کد مطب لازم نیست؛ فقط وقتی یک نام کاربری در چند مطب باشد پرسیده می‌شود
+  const [needCode, setNeedCode] = useState(false);
+  const askCode = withClinicCode && needCode;
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -64,17 +69,19 @@ function PasswordLogin({ withClinicCode }: { withClinicCode: boolean }) {
     setError(null);
     try {
       const code = toLatinDigits(clinicCode).trim();
-      await login(toLatinDigits(username).trim(), password, withClinicCode ? code : undefined);
-      if (withClinicCode) localStorage.setItem(CLINIC_CODE_KEY, code);
+      await login(toLatinDigits(username).trim(), password, askCode && code ? code : undefined);
+      if (askCode && code) localStorage.setItem(CLINIC_CODE_KEY, code);
+      if (withClinicCode) localStorage.setItem(LOGIN_TAB_KEY, "staff");
       setLocation("/");
     } catch (err: unknown) {
+      if ((err as { code?: string } | null)?.code === "clinic_code_required") setNeedCode(true);
       setError(err instanceof Error ? err.message : "خطا در ورود");
     }
   }
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
-      {withClinicCode && (
+      {askCode && (
         <div className="space-y-2">
           <Label htmlFor="clinic-code">کد مطب</Label>
           <Input
@@ -96,9 +103,9 @@ function PasswordLogin({ withClinicCode }: { withClinicCode: boolean }) {
           type="text"
           value={username}
           onChange={(e) => setUsername(e.target.value)}
-          placeholder={withClinicCode ? "مدیر مطب: شمارهٔ موبایل" : "نام کاربری را وارد کنید"}
+          placeholder={withClinicCode ? "مدیر مطب: شمارهٔ موبایل — کارمند: نام کاربری خودش" : "نام کاربری را وارد کنید"}
           required
-          autoFocus={!withClinicCode}
+          autoFocus={!askCode}
           className="text-right"
         />
       </div>
@@ -312,7 +319,7 @@ const cardClass = "rounded-3xl border-white/60 bg-card/95 backdrop-blur shadow-[
 
 export default function Login() {
   const info = usePlatformInfo();
-  const [tab, setTab] = useState<"owner" | "staff">(() => (localStorage.getItem(CLINIC_CODE_KEY) ? "staff" : "owner"));
+  const [tab, setTab] = useState<"owner" | "staff">(() => (localStorage.getItem(LOGIN_TAB_KEY) === "staff" || localStorage.getItem(CLINIC_CODE_KEY) ? "staff" : "owner"));
 
   if (info.isLoading) {
     return (
