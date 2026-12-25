@@ -31,7 +31,7 @@ import {
   Lock,
   Crown,
   X,
-  Megaphone, Blocks, Package, CalendarCheck2 } from "lucide-react";
+  Megaphone, Blocks, Package, CalendarCheck2, UserRoundPlus, Send, Clock3 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { customFetch } from "@workspace/api-client-react";
 import { cn } from "@/lib/utils";
@@ -99,11 +99,14 @@ export const navItems: NavItem[] = [
   { href: "/inventory", label: "انبار", icon: Box, group: "services", permission: "inventory" },
   { href: "/packages", label: "پکیج جلسات", icon: Package, group: "services", permission: "payments", onlineOnly: true, feature: "packages" },
   { href: "/reminders", label: "یادآوری‌ها", icon: BellRing, group: "clients", permission: "reminders" },
+  { href: "/leads", label: "مشتریان بالقوه", icon: UserRoundPlus, group: "clients", permission: "patients", onlineOnly: true, feature: "leads" },
+  { href: "/campaigns", label: "پیامک هدفمند", icon: Send, group: "clients", permission: "sms", onlineOnly: true, feature: "campaigns" },
   { href: "/online-booking", label: "رزرو آنلاین", icon: CalendarCheck2, group: "clients", adminOnly: true, onlineOnly: true, feature: "online_booking" },
   { href: "/sms", label: "پنل پیامکی", icon: MessageSquare, group: "clients", permission: "sms" },
   { href: "/loyalty", label: "باشگاه مشتریان", icon: Gift, group: "clients", permission: "loyalty" },
   { href: "/surveys", label: "نظرسنجی‌ها", icon: Star, group: "clients", permission: "surveys" },
   { href: "/staff", label: "کارمندان", icon: UserCircle, group: "admin", permission: "staff" },
+  { href: "/attendance", label: "حضور و غیاب و حقوق", icon: Clock3, group: "admin", permission: "staff", onlineOnly: true, feature: "payroll" },
   { href: "/backup", label: "پشتیبان‌گیری", icon: Database, group: "admin", permission: "backup" },
   { href: "/users", label: "مدیریت کاربران", icon: UserCog, group: "admin", adminOnly: true },
   { href: "/my-sections", label: "ساخت بخش ویژه", icon: Blocks, group: "admin", adminOnly: true, onlineOnly: true, feature: "section_builder" },

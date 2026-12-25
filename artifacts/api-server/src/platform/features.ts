@@ -47,6 +47,12 @@ export const FEATURE_RULES: FeatureRule[] = [
   { pattern: "/packages", feature: "packages" },
   { pattern: "/patient-packages", feature: "packages" },
   { pattern: "/online-booking", feature: "online_booking" },
+  { pattern: "/attendance", feature: "payroll" },
+  { pattern: "/payroll", feature: "payroll" },
+  { pattern: "/staff-pay", feature: "payroll" },
+  { pattern: "/staff-advances", feature: "payroll" },
+  { pattern: "/leads", feature: "leads" },
+  { pattern: "/campaigns", feature: "campaigns" },
 ];
 
 export function featureFor(method: string, path: string): string | null {

@@ -723,6 +723,91 @@ describe("session packages and online booking", () => {
   });
 });
 
+describe("attendance, payroll, leads and SMS campaigns", () => {
+  it("records attendance and pays the month's salary once", async () => {
+    const staff = (await api("POST", "/staff", { name: "نرگس پذیرش", role: "منشی" }, clinic.token)).body;
+    expect(staff.id).toBeGreaterThan(0);
+    const clock = await api("POST", "/attendance/clock", { staffId: staff.id, kind: "in" }, clinic.token);
+    expect(clock.status).toBe(200);
+    expect(clock.body.checkIn).toMatch(/^\d{2}:\d{2}$/);
+    expect((await api("POST", "/attendance/clock", { staffId: staff.id, kind: "in" }, clinic.token)).status).toBe(400);
+    const today = clock.body.date;
+    expect((await api("PUT", "/attendance", { staffId: staff.id, date: today, checkIn: "09:00", checkOut: "08:00" }, clinic.token)).status).toBe(400);
+    expect((await api("PUT", "/attendance", { staffId: staff.id, date: today, checkIn: "09:00", checkOut: "13:30" }, clinic.token)).status).toBe(200);
+    const day = (await api("GET", `/attendance?date=${today}`, undefined, clinic.token)).body;
+    expect(day.staff.find((x: any) => x.id === staff.id).attendance).toMatchObject({ checkIn: "09:00", checkOut: "13:30" });
+
+    await api("PUT", `/staff-pay/${staff.id}`, { monthlySalary: "10,000,000", hourlyRate: 100_000 }, clinic.token);
+    expect((await api("POST", "/staff-advances", { staffId: staff.id, amount: 2_000_000, date: today }, clinic.token)).status).toBe(201);
+    let pr = (await api("GET", "/payroll", undefined, clinic.token)).body;
+    const month = pr.month;
+    let row = pr.rows.find((x: any) => x.staffId === staff.id);
+    expect(row).toMatchObject({ daysPresent: 1, minutes: 270, salary: 10_000_000, hourly: 450_000, advances: 2_000_000, net: 8_450_000 });
+    const paid = await api("POST", "/payroll/pay", { staffId: staff.id, month }, clinic.token);
+    expect(paid.status).toBe(201);
+    expect(paid.body.amount).toBe(8_450_000);
+    expect((await api("POST", "/payroll/pay", { staffId: staff.id, month }, clinic.token)).status).toBe(409);
+    // هزینه‌ها: مساعده + (حقوق ثابت و ساعتی − مساعده) = ۱۰٬۴۵۰٬۰۰۰
+    const exps = (await api("GET", "/accounting/expenses", undefined, clinic.token)).body;
+    const list = (Array.isArray(exps) ? exps : exps.data).filter((e: any) => e.staffId === staff.id);
+    expect(list.reduce((a: number, e: any) => a + e.amount, 0)).toBe(10_450_000);
+    pr = (await api("GET", `/payroll?month=${month}`, undefined, clinic.token)).body;
+    row = pr.rows.find((x: any) => x.staffId === staff.id);
+    expect(row.payment.amount).toBe(8_450_000);
+    expect(row.advances).toBe(0);
+    // برگرداندن پرداخت
+    expect((await api("DELETE", `/payroll/${row.payment.id}`, undefined, clinic.token)).status).toBe(204);
+    row = (await api("GET", `/payroll?month=${month}`, undefined, clinic.token)).body.rows.find((x: any) => x.staffId === staff.id);
+    expect(row.payment).toBeNull();
+    expect(row.net).toBe(8_450_000);
+    // حقوق فقط برای مدیر
+    const staffTok = (await api("POST", "/auth/login", { clinicCode: clinic.clinic.code, username: "builder", password: "pass1234" })).body.token;
+    expect((await api("GET", "/payroll", undefined, staffTok)).status).toBe(403);
+  });
+
+  it("tracks leads and turns one into a patient", async () => {
+    expect((await api("POST", "/leads", { name: "" }, clinic.token)).status).toBe(400);
+    const lead = await api("POST", "/leads", { name: "الناز فرهادی", phone: "۰۹۱۲۵۵۵۰۰۱۱", source: "instagram", interest: "لیزر موهای زائد", nextFollowUp: "2000-01-01" }, clinic.token);
+    expect(lead.status).toBe(201);
+    expect(lead.body).toMatchObject({ phone: "09125550011", status: "new", overdue: true });
+    const noted = await api("POST", `/leads/${lead.body.id}/notes`, { text: "پیام دایرکت جواب داده شد", nextFollowUp: null }, clinic.token);
+    expect(noted.body).toMatchObject({ status: "contacted", overdue: false });
+    expect(noted.body.history[0].text).toBe("پیام دایرکت جواب داده شد");
+    const moved = await api("PUT", `/leads/${lead.body.id}`, { status: "consult" }, clinic.token);
+    expect(moved.body.history[0].text).toContain("مشاوره");
+    const conv = await api("POST", `/leads/${lead.body.id}/convert`, {}, clinic.token);
+    expect(conv.status).toBe(200);
+    expect(conv.body).toMatchObject({ status: "won", created: true });
+    const pts = (await api("GET", "/patients?search=09125550011", undefined, clinic.token)).body;
+    expect((Array.isArray(pts) ? pts : pts.data).some((x: any) => x.id === conv.body.patientId && x.name === "الناز فرهادی")).toBe(true);
+    const stats = (await api("GET", "/leads/stats", undefined, clinic.token)).body;
+    expect(stats.bySource.instagram).toEqual({ total: 1, won: 1 });
+  });
+
+  it("sends a targeted SMS campaign to the filtered patients", async () => {
+    const all = await api("POST", "/campaigns/preview", { filter: {} }, clinic.token);
+    expect(all.body.count).toBeGreaterThan(1);
+    // متولدین یک ماه مشخص
+    await api("POST", "/patients", { fileNumber: "901", name: "رها تولدی", phone: "09121231234", birthdate: "1370-05-10" }, clinic.token);
+    const bm = await api("POST", "/campaigns/preview", { filter: { birthMonth: 5 } }, clinic.token);
+    expect(bm.body.sample).toEqual(["رها تولدی"]);
+    expect((await api("POST", "/campaigns/preview", { filter: { birthMonth: 5, gender: "male" } }, clinic.token)).body.count).toBe(0);
+    expect((await api("POST", "/campaigns", { title: "تولد", text: "x", filter: { birthMonth: 5 } }, clinic.token)).status).toBe(400);
+    const before = panelCalls.length;
+    const c = await api("POST", "/campaigns", { title: "تبریک ماه تولد", text: "{نام} عزیز، ماه تولدتان مبارک! {نام مطب}", filter: { birthMonth: 5 } }, clinic.token);
+    expect(c.status).toBe(201);
+    expect(c.body.recipients).toBe(1);
+    for (let i = 0; i < 40; i++) {
+      const rows = (await api("GET", "/campaigns", undefined, clinic.token)).body;
+      if (rows[0].status !== "sending") break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    const done = (await api("GET", "/campaigns", undefined, clinic.token)).body[0];
+    expect(done).toMatchObject({ status: "done", sent: 1, failed: 0 });
+    expect(panelCalls.slice(before).some((x) => JSON.stringify(x.body).includes("رها تولدی عزیز، ماه تولدتان مبارک! مطب آزمون"))).toBe(true);
+  });
+});
+
 describe("announcements, menu, discounts and purchases", () => {
   it("shows announcements to the right clinics", async () => {
     await api("POST", "/platform-admin/announcements", { title: "به‌روزرسانی جدید", body: "امکانات تازه", target: "all" }, admin);

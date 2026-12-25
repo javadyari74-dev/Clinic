@@ -30,6 +30,9 @@ import loyaltyRouter from "./loyalty";
 import purchasesRouter from "./purchases";
 import sectionRouter from "../platform/section-routes";
 import packageRouter from "../platform/package-routes";
+import payrollRouter from "../platform/payroll-routes";
+import leadRouter from "../platform/lead-routes";
+import campaignRouter from "../platform/campaign-routes";
 import { clinicBookingRouter } from "../platform/booking-routes";
 import { isMultiTenant } from "@workspace/db";
 
@@ -156,6 +159,14 @@ export const routeAccessRules: Rule[] = [
   { pattern: "/patient-packages/:/use", check: any("payments", "patients", "appointments") },
   { pattern: "/patient-packages", methods: READ, check: any("payments", "patients", "appointments") },
   { pattern: "/patient-packages", check: any("payments") },
+  // ── حضور و غیاب (مسئول پرسنل) و حقوق (فقط مدیر؛ مبلغ حقوق محرمانه است) ──
+  { pattern: "/attendance", check: any("staff") },
+  { pattern: "/payroll", check: requireAdmin },
+  { pattern: "/staff-pay", check: requireAdmin },
+  { pattern: "/staff-advances", check: requireAdmin },
+  // ── مشتریان بالقوه (پذیرش) و پیامک هدفمند ──
+  { pattern: "/leads", check: any("patients") },
+  { pattern: "/campaigns", check: any("sms") },
   // ── رزرو آنلاین ──
   { pattern: "/online-booking/recent", methods: READ, check: any("appointments") },
   { pattern: "/online-booking", check: requireAdmin },
@@ -211,6 +222,9 @@ if (isMultiTenant()) {
   router.use(sectionRouter);
   router.use(packageRouter);
   router.use(clinicBookingRouter);
+  router.use(payrollRouter);
+  router.use(leadRouter);
+  router.use(campaignRouter);
 }
 
 export default router;

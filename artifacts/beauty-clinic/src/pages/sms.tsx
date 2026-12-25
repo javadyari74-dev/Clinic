@@ -1354,6 +1354,7 @@ const EVENT_TYPE_LABELS: Record<string, string> = {
   loyalty_expiry: "انقضای امتیاز",
   loyalty_referral: "معرفی دوست",
   loyalty_bulk: "گروهی باشگاه",
+  campaign: "پیامک هدفمند",
   owner_report: "گزارش مدیر",
 };
 

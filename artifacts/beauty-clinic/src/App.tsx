@@ -49,6 +49,9 @@ const PublicBooking = lazy(() => import("@/pages/public-booking"));
 const ClinicSections = lazy(pageLoaders.clinicSections);
 const Packages = lazy(pageLoaders.packages);
 const OnlineBooking = lazy(pageLoaders.onlineBooking);
+const StaffPanel = lazy(pageLoaders.staffPanel);
+const Leads = lazy(pageLoaders.leads);
+const Campaigns = lazy(pageLoaders.campaigns);
 const CustomSection = lazy(pageLoaders.customSection);
 
 function PageFallback() {
@@ -312,6 +315,21 @@ function Router() {
             <Route path="/online-booking">
               <Protected adminOnly feature="online_booking">
                 <OnlineBooking />
+              </Protected>
+            </Route>
+            <Route path="/attendance">
+              <Protected permission="staff" feature="payroll">
+                <StaffPanel />
+              </Protected>
+            </Route>
+            <Route path="/leads">
+              <Protected permission="patients" feature="leads">
+                <Leads />
+              </Protected>
+            </Route>
+            <Route path="/campaigns">
+              <Protected permission="sms" feature="campaigns">
+                <Campaigns />
               </Protected>
             </Route>
             <Route path="/my-sections">

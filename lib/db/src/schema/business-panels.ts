@@ -76,6 +76,8 @@ export const staffAdvancesTable = sqliteTable("staff_advances", {
   note: text("note"),
   /** پرداخت حقوقی که این مساعده از آن کم شد */
   payrollId: integer("payroll_id"),
+  /** هزینهٔ حسابداری همین مساعده */
+  expenseId: integer("expense_id"),
   createdAt: integer("created_at").notNull().$defaultFn(now),
 });
 
