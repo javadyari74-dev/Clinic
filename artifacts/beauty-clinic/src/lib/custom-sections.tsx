@@ -8,7 +8,14 @@ import { API_BASE } from "@/hooks/use-platform";
 
 export type FieldType =
   | "text" | "textarea" | "number" | "money" | "date" | "select" | "multiselect" | "checkbox" | "photo" | "phone"
-  | "service" | "staff" | "payment" | "product" | "appointment";
+  | "service" | "staff" | "payment" | "product" | "appointment"
+  | "signature" | "formula" | "table" | "bodymap" | "info";
+
+export type TableColumnType = "text" | "number" | "money" | "date" | "select" | "checkbox";
+export interface TableColumn { key: string; label: string; type: TableColumnType; options: string[] }
+export type ShowIfOp = "is" | "not" | "checked" | "unchecked" | "filled" | "empty";
+export interface ShowIf { field: string; op: ShowIfOp; value: string }
+export interface MapMark { x: number; y: number; note: string }
 
 export interface FieldReminder {
   enabled: boolean;
@@ -29,6 +36,11 @@ export interface SectionField {
   reminder: FieldReminder | null;
   /** فیلد «خدمت»: چند خدمت در یک رکورد */
   multiple?: boolean;
+  showIf?: ShowIf | null;
+  formula?: string;
+  columns?: TableColumn[];
+  map?: "face" | "body";
+  content?: string;
 }
 
 export type PatientLink = "none" | "optional" | "required";
@@ -75,6 +87,15 @@ export const FIELD_TYPE_LABELS: Record<FieldType, string> = {
   payment: "پرداخت (ثبت در صندوق)",
   product: "کالا از انبار (کم شدن موجودی)",
   appointment: "نوبت بعدی (ثبت در نوبت‌ها)",
+  signature: "امضا (رضایت‌نامه)",
+  formula: "فرمول (محاسبهٔ خودکار)",
+  table: "جدول (چند ردیف)",
+  bodymap: "نقشهٔ صورت / بدن",
+  info: "متن توضیحی (بدون مقدار)",
+};
+
+export const TABLE_COLUMN_LABELS: Record<TableColumnType, string> = {
+  text: "متن", number: "عدد", money: "مبلغ", date: "تاریخ", select: "انتخابی", checkbox: "تیک",
 };
 
 export const PAYMENT_METHOD_LABELS: Record<string, string> = { cash: "نقد", card: "کارت", transfer: "کارت به کارت", insurance: "بیمه" };
@@ -146,6 +167,18 @@ export function valueText(f: SectionField, v: unknown): string {
       return Array.isArray(v) && v.length ? `${faDigits(String(v.length))} عکس` : "";
     case "phone":
       return faDigits(String(v));
+    case "signature":
+      return "امضا شده";
+    case "formula":
+      return `${faDigits(Number(v).toLocaleString("en-US"))}${f.unit ? ` ${f.unit}` : ""}`;
+    case "bodymap":
+      return (Array.isArray(v) ? (v as MapMark[]) : []).map((m, i) => `${faDigits(String(i + 1))}${m.note ? `: ${m.note}` : ""}`).join("، ");
+    case "table": {
+      const rows = Array.isArray(v) ? (v as Record<string, unknown>[]) : [];
+      return rows.length ? `${faDigits(String(rows.length))} ردیف` : "";
+    }
+    case "info":
+      return "";
     case "service":
       return servicesOf(v)
         .map((o) => [o.name ?? "", o.price != null ? `${faDigits(Number(o.price).toLocaleString("en-US"))} تومان` : ""].filter(Boolean).join(" — "))
@@ -213,6 +246,18 @@ export async function uploadPhoto(file: File): Promise<string> {
   });
   const data = (await res.json().catch(() => ({}))) as { name?: string; message?: string };
   if (!res.ok || !data.name) throw new Error(data.message || "آپلود عکس انجام نشد");
+  return data.name;
+}
+
+/** Uploads an image as it is (e.g. a PNG signature), without compressing. */
+export async function uploadImageBlob(blob: Blob): Promise<string> {
+  const res = await fetch(`${API_BASE}/api/custom-files`, {
+    method: "POST",
+    headers: { "Content-Type": blob.type || "image/png", Authorization: `Bearer ${authToken() ?? ""}` },
+    body: blob,
+  });
+  const data = (await res.json().catch(() => ({}))) as { name?: string; message?: string };
+  if (!res.ok || !data.name) throw new Error(data.message || "آپلود انجام نشد");
   return data.name;
 }
 

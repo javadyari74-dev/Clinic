@@ -16,6 +16,8 @@ import { Spinner } from "@/components/ui/spinner";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { PatientSearchSelect } from "@/components/patient-search-select";
+import { BodyMapInput, BodyMapView, SignaturePad, TableInput, TableView, bodyMapSvg, tableHtml } from "@/components/section-fields";
+import { formulaValue, visibleFields } from "@/lib/section-logic";
 import { PersianDatePicker } from "@/components/persian-date-picker";
 import { PriceInput } from "@/components/price-input";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
@@ -30,6 +32,7 @@ import {
   photoUrl,
   sectionIcon,
   uploadPhoto,
+  uploadImageBlob,
   valueText,
   PAYMENT_METHOD_LABELS,
   type ClinicSection,
@@ -58,6 +61,7 @@ interface FieldCtx {
 }
 
 const fmt = (n: number) => toPersianDigits(Math.round(n).toLocaleString("en-US"));
+const fmtNum = (n: number) => toPersianDigits(n.toLocaleString("en-US", { maximumFractionDigits: 2 }));
 
 /** Total price of the chosen services (default amount of the payment). */
 function servicePrice(section: ClinicSection, data: Record<string, unknown>): number {
@@ -93,6 +97,32 @@ function FieldInput({ field, value, onChange, ctx }: { field: SectionField; valu
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(0);
   switch (field.type) {
+    case "info":
+      return null;
+    case "signature":
+      return (
+        <div className="space-y-2">
+          {field.content && <div className="max-h-48 overflow-y-auto whitespace-pre-line rounded-xl border bg-muted/40 p-3 text-xs leading-6">{field.content}</div>}
+          <SignaturePad
+            value={typeof value === "string" ? value : null}
+            onChange={(n) => onChange(n)}
+            upload={uploadImageBlob}
+            renderImage={(n) => <AuthImage name={n} className="mx-auto h-28 object-contain" />}
+          />
+        </div>
+      );
+    case "formula": {
+      const r = formulaValue(ctx.section.fields, field, ctx.data);
+      return (
+        <div className="flex h-10 items-center rounded-xl border bg-muted/40 px-3 text-sm font-bold">
+          {r === null ? <span className="font-normal text-muted-foreground">—</span> : `${fmtNum(r)}${field.unit ? ` ${field.unit}` : ""}`}
+        </div>
+      );
+    }
+    case "table":
+      return <TableInput field={field} value={value} onChange={onChange} />;
+    case "bodymap":
+      return <BodyMapInput field={field} value={value} onChange={onChange} />;
     case "textarea":
       return <Textarea rows={3} value={String(value ?? "")} onChange={(e) => onChange(e.target.value)} />;
     case "number":
@@ -461,7 +491,9 @@ export function RecordFormDialog({
     setBusy(true);
     try {
       const url = `/api/custom-sections/${section.key}/records${record ? `/${record.id}` : ""}`;
-      const saved = await customFetch<CustomRecord>(url, { method: record ? "PUT" : "POST", body: JSON.stringify(draft), headers: { "Content-Type": "application/json" } });
+      const shown = visibleFields(section.fields, draft.data);
+      const body = { ...draft, data: Object.fromEntries(shown.filter((f) => draft.data[f.key] !== undefined).map((f) => [f.key, draft.data[f.key]])) };
+      const saved = await customFetch<CustomRecord>(url, { method: record ? "PUT" : "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } });
       await qc.invalidateQueries({ queryKey: ["custom-records"] });
       const madeNow = (type: string, id: "paymentId" | "appointmentId") => {
         const f = section.fields.find((x) => x.type === type);
@@ -501,7 +533,12 @@ export function RecordFormDialog({
               />
             </div>
           )}
-          {section.fields.map((f) => (
+          {visibleFields(section.fields, draft.data).map((f) => f.type === "info" ? (
+            <div key={f.key} className="rounded-xl border-r-4 border-primary bg-primary/5 p-3">
+              <div className="text-sm font-bold">{f.label}</div>
+              <p className="mt-1 whitespace-pre-line text-xs leading-6 text-muted-foreground">{f.content}</p>
+            </div>
+          ) : (
             <div key={f.key} className="space-y-1">
               <Label>
                 {f.label}
@@ -537,6 +574,9 @@ async function printRecord(section: ClinicSection, record: CustomRecord, clinicN
   const rows: string[] = [];
   if (record.patient) rows.push(`<tr><th>بیمار</th><td>${esc(record.patient.name)} — پرونده ${esc(toPersianDigits(record.patient.fileNumber))}</td></tr>`);
   const photos: string[] = [];
+  const blocks: string[] = [];
+  const shownKeys = new Set(visibleFields(section.fields, record.data).map((f) => f.key));
+  const isShown = (f: SectionField) => shownKeys.has(f.key);
   for (const f of section.fields) {
     const v = record.data[f.key];
     if (f.type === "photo") {
@@ -544,6 +584,29 @@ async function printRecord(section: ClinicSection, record: CustomRecord, clinicN
         try {
           photos.push(`<figure><img src="${await photoUrl(n)}"/><figcaption>${esc(f.label)}</figcaption></figure>`);
         } catch { /* عکس پیدا نشد */ }
+      }
+      continue;
+    }
+    if (f.type === "info") {
+      if (isShown(f)) blocks.push(`<div class="info"><b>${esc(f.label)}</b><p>${esc(f.content ?? "").replace(/\n/g, "<br/>")}</p></div>`);
+      continue;
+    }
+    if (f.type === "signature") {
+      if (typeof v !== "string") continue;
+      let img = "";
+      try { img = `<img class="sig" src="${await photoUrl(v)}"/>`; } catch { /* عکس پیدا نشد */ }
+      blocks.push(`<div class="info">${f.content ? `<p>${esc(f.content).replace(/\n/g, "<br/>")}</p>` : ""}<div class="sigbox"><span>${esc(f.label)}</span>${img}</div></div>`);
+      continue;
+    }
+    if (f.type === "table") {
+      const html = tableHtml(f, v, esc);
+      if (html) blocks.push(`<div class="blk"><b>${esc(f.label)}</b>${html}</div>`);
+      continue;
+    }
+    if (f.type === "bodymap") {
+      const marks = Array.isArray(v) ? (v as { x: number; y: number; note: string }[]) : [];
+      if (marks.length) {
+        blocks.push(`<div class="blk"><b>${esc(f.label)}</b><div class="map">${bodyMapSvg(f.map ?? "face", marks)}<ol>${marks.map((m) => `<li>${esc(m.note || "—")}</li>`).join("")}</ol></div></div>`);
       }
       continue;
     }
@@ -556,8 +619,10 @@ async function printRecord(section: ClinicSection, record: CustomRecord, clinicN
   <style>body{font-family:Vazirmatn,Tahoma,sans-serif;padding:24px;color:#111}h1{font-size:18px;margin:0}h2{font-size:14px;color:#666;margin:4px 0 16px}
   table{width:100%;border-collapse:collapse;font-size:13px}th,td{border:1px solid #ddd;padding:6px 8px;text-align:right;vertical-align:top}th{background:#f6f6f6;width:30%}
   .ph{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}figure{margin:0;width:31%}img{width:100%;border-radius:6px}figcaption{font-size:11px;color:#666}
-  footer{margin-top:16px;font-size:11px;color:#888}</style></head><body>
-  <h1>${esc(clinicName)}</h1><h2>${esc(section.name)}</h2><table>${rows.join("")}</table><div class="ph">${photos.join("")}</div>
+  footer{margin-top:16px;font-size:11px;color:#888}
+  .info,.blk{margin-top:12px;font-size:12px;line-height:1.9}.info p{margin:4px 0;color:#333}.sigbox{display:flex;align-items:center;gap:12px;margin-top:8px}
+  .sig{height:90px;border-bottom:1px solid #999}table.t{margin-top:4px}table.t th{width:auto}.map{display:flex;gap:16px;align-items:flex-start}.map ol{font-size:12px}</style></head><body>
+  <h1>${esc(clinicName)}</h1><h2>${esc(section.name)}</h2><table>${rows.join("")}</table>${blocks.join("")}<div class="ph">${photos.join("")}</div>
   <footer>ثبت: ${esc(formatShamsiDate(record.createdAt, true))}${record.createdBy ? ` — ${esc(record.createdBy)}` : ""}</footer>
   <script>window.onload=()=>setTimeout(()=>window.print(),300)</script></body></html>`);
   w.document.close();
@@ -593,8 +658,27 @@ export function RecordViewDialog({
                 <Link href={`/patients/${record.patient.id}`} className="font-bold text-primary hover:underline">{record.patient.name}</Link>
               </div>
             )}
-            {section.fields.map((f) => {
+            {visibleFields(section.fields, record.data).map((f) => {
               const v = record.data[f.key];
+              if (f.type === "info") return null;
+              if (f.type === "signature") {
+                if (typeof v !== "string") return null;
+                return (
+                  <div key={f.key} className="space-y-1">
+                    <div className="text-xs text-muted-foreground">{f.label}</div>
+                    <div className="rounded-xl border bg-white p-1"><AuthImage name={v} className="mx-auto h-24 object-contain" /></div>
+                  </div>
+                );
+              }
+              if (f.type === "table" || f.type === "bodymap") {
+                if (!Array.isArray(v) || !v.length) return null;
+                return (
+                  <div key={f.key} className="space-y-1">
+                    <div className="text-xs text-muted-foreground">{f.label}</div>
+                    {f.type === "table" ? <TableView field={f} value={v} /> : <BodyMapView field={f} value={v} />}
+                  </div>
+                );
+              }
               if (f.type === "photo") {
                 const arr = Array.isArray(v) ? (v as string[]) : [];
                 if (!arr.length) return null;

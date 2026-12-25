@@ -363,6 +363,87 @@ describe("sections linked to services, staff, stock, appointments and صندوق
   });
 });
 
+describe("advanced section fields", () => {
+  const PNG = Buffer.from("89504e470d0a1a0a0000000d4948445200000001000000010806000000", "hex");
+  it("keeps hidden fields out, works out formulas and checks tables, maps and signatures", async () => {
+    const F = (n: number) => `f_0000000${n}`;
+    const def = {
+      name: "تزریق آزمایشی",
+      patientLink: "required",
+      fields: [
+        { key: F(1), label: "نوع", type: "select", options: ["بوتاکس", "فیلر"], required: true },
+        { key: F(2), label: "حساسیت دارد؟", type: "checkbox" },
+        { key: F(3), label: "نوع حساسیت", type: "text", required: true, showIf: { field: F(2), op: "checked" } },
+        { key: F(4), label: "تعداد واحد", type: "number" },
+        { key: F(5), label: "قیمت واحد", type: "money" },
+        { key: F(6), label: "مبلغ", type: "formula", formula: `{${F(4)}} * {${F(5)}} - 10 % * {${F(5)}}`, unit: "تومان" },
+        { key: F(7), label: "تاچ‌آپ", type: "date", showIf: { field: F(1), op: "is", value: "بوتاکس" } },
+        { key: F(8), label: "جلسات", type: "table", columns: [{ label: "تاریخ", type: "date" }, { label: "انرژی", type: "number" }, { label: "واکنش", type: "select", options: ["کم", "زیاد"] }] },
+        { key: F(9), label: "نقاط", type: "bodymap", map: "face" },
+        { key: "f_0000000a", label: "توضیح", type: "info", content: "متن راهنما" },
+        { key: "f_0000000b", label: "امضا", type: "signature", required: true, content: "متن رضایت" },
+      ],
+    };
+    // فرمول به فیلد پایین‌تر / شرط به فیلد پایین‌تر / فیلد غیرعددی در فرمول
+    const bad1 = { ...def, fields: [def.fields[5], ...def.fields.filter((_, i) => i !== 5)] };
+    expect((await api("POST", "/platform-admin/sections", bad1, admin)).status).toBe(400);
+    const bad2 = { ...def, fields: [{ ...def.fields[0], showIf: { field: F(2), op: "checked" } }, ...def.fields.slice(1)] };
+    expect((await api("POST", "/platform-admin/sections", bad2, admin)).status).toBe(400);
+    const bad3 = { ...def, fields: def.fields.map((f) => (f.key === F(6) ? { ...f, formula: `{${F(1)}} * 2` } : f)) };
+    expect((await api("POST", "/platform-admin/sections", bad3, admin)).status).toBe(400);
+    const created = await api("POST", "/platform-admin/sections", def, admin);
+    expect(created.body.message ?? "").toBe("");
+    const sec = created.body;
+    expect(sec.fields.map((f: any) => f.key)).toEqual(def.fields.map((f) => f.key));
+    const cols = sec.fields[7].columns;
+    expect(cols).toHaveLength(3);
+
+    const url = `/custom-sections/${sec.key}/records`;
+    const sig = (await raw("POST", "/custom-files", PNG, clinic.token, "image/png")).body.name;
+    expect(sig).toMatch(/\.png$/);
+    // امضا اجباری است
+    expect((await api("POST", url, { patientId, data: { [F(1)]: "فیلر" } }, clinic.token)).status).toBe(400);
+    // «نوع حساسیت» فقط وقتی تیک خورده اجباری است
+    expect((await api("POST", url, { patientId, data: { [F(1)]: "فیلر", [F(2)]: true, "f_0000000b": sig } }, clinic.token)).status).toBe(400);
+    // جدول: عدد نادرست
+    expect((await api("POST", url, { patientId, data: { [F(1)]: "فیلر", "f_0000000b": sig, [F(8)]: [{ [cols[1].key]: "abc" }] } }, clinic.token)).status).toBe(400);
+
+    const rec = await api("POST", url, {
+      patientId,
+      data: {
+        [F(1)]: "فیلر", [F(3)]: "پنهان", [F(4)]: "۲۰", [F(5)]: 100000, [F(7)]: "2027-01-01",
+        [F(8)]: [{ [cols[0].key]: "2026-12-20", [cols[1].key]: "۱۲", [cols[2].key]: "کم" }, {}],
+        [F(9)]: [{ x: 40, y: 55.55, note: "پیشانی" }, { x: 140, y: 10 }],
+        "f_0000000a": "نباید ذخیره شود",
+        "f_0000000b": sig,
+      },
+    }, clinic.token);
+    expect(rec.status).toBe(201);
+    const d = rec.body.data;
+    expect(d[F(3)]).toBeUndefined(); // پنهان بود
+    expect(d[F(7)]).toBeUndefined(); // فقط برای بوتاکس
+    expect(d["f_0000000a"]).toBeUndefined();
+    expect(d[F(6)]).toBe(20 * 100000 - 10000);
+    expect(d[F(8)]).toEqual([{ [cols[0].key]: "2026-12-20", [cols[1].key]: 12, [cols[2].key]: "کم" }]);
+    expect(d[F(9)]).toEqual([{ x: 40, y: 55.6, note: "پیشانی" }]);
+    expect(d["f_0000000b"]).toBe(sig);
+    // بوتاکس + حساسیت: هر دو فیلد شرطی ذخیره می‌شوند
+    const rec2 = await api("PUT", `${url}/${rec.body.id}`, { patientId, data: { ...d, [F(1)]: "بوتاکس", [F(2)]: true, [F(3)]: "لیدوکائین", [F(7)]: "2027-01-01", [F(5)]: 0 } }, clinic.token);
+    expect(rec2.status).toBe(200);
+    expect(rec2.body.data).toMatchObject({ [F(3)]: "لیدوکائین", [F(7)]: "2027-01-01", [F(6)]: 0 });
+    // حذف رکورد، فایل امضا را هم پاک می‌کند
+    await api("DELETE", `${url}/${rec.body.id}`, undefined, clinic.token);
+    expect((await realFetch(`${base}/custom-files/${sig}`, { headers: { authorization: `Bearer ${clinic.token}` } })).status).toBe(404);
+    await api("DELETE", `/platform-admin/sections/${sec.key}`, undefined, admin);
+  });
+
+  it("offers the new templates", async () => {
+    const t = (await api("GET", "/platform-admin/sections", undefined, admin)).body.templates;
+    expect(t.map((x: any) => x.id)).toEqual(expect.arrayContaining(["consent", "injection", "laser_course"]));
+    expect(t.find((x: any) => x.id === "injection").fields.find((f: any) => f.type === "formula").formula).toContain("{قیمت هر واحد}");
+  });
+});
+
 describe("announcements, menu, discounts and purchases", () => {
   it("shows announcements to the right clinics", async () => {
     await api("POST", "/platform-admin/announcements", { title: "به‌روزرسانی جدید", body: "امکانات تازه", target: "all" }, admin);

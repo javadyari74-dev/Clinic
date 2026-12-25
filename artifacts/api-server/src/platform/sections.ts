@@ -26,7 +26,26 @@ export const FIELD_TYPES = [
   "payment",
   "product",
   "appointment",
+  // فیلدهای پیشرفته
+  "signature",
+  "formula",
+  "table",
+  "bodymap",
+  "info",
 ] as const;
+
+export const TABLE_COLUMN_TYPES = ["text", "number", "money", "date", "select", "checkbox"] as const;
+export type TableColumnType = (typeof TABLE_COLUMN_TYPES)[number];
+export interface TableColumn { key: string; label: string; type: TableColumnType; options: string[] }
+
+export const SHOW_IF_OPS = ["is", "not", "checked", "unchecked", "filled", "empty"] as const;
+export type ShowIfOp = (typeof SHOW_IF_OPS)[number];
+export interface ShowIf { field: string; op: ShowIfOp; value: string }
+
+/** Field types whose value can be used in a formula. */
+const NUMERIC_TYPES = new Set(["number", "money", "checkbox", "formula", "service", "payment", "product"]);
+const MAX_TABLE_ROWS = 50;
+const MAX_MARKERS = 60;
 
 /** روش‌های پرداخت صندوق (همان صفحهٔ صندوق) */
 export const PAYMENT_METHODS = ["cash", "card", "transfer", "insurance"] as const;
@@ -54,6 +73,16 @@ export interface SectionField {
   reminder: FieldReminder | null;
   /** فیلد «خدمت»: چند خدمت در یک رکورد */
   multiple?: boolean;
+  /** فقط وقتی نشان داده می‌شود که فیلد قبلی این شرط را داشته باشد */
+  showIf?: ShowIf | null;
+  /** فیلد «فرمول»: مثل {f_1a2b3c4d} * {f_5e6f7a8b} */
+  formula?: string;
+  /** فیلد «جدول»: ستون‌ها */
+  columns?: TableColumn[];
+  /** فیلد «نقشهٔ بدن»: صورت یا بدن */
+  map?: "face" | "body";
+  /** متن رضایت‌نامه (فیلد امضا) یا متن توضیح (فیلد «متن توضیحی») */
+  content?: string;
 }
 
 export type PatientLink = "none" | "optional" | "required";
@@ -204,18 +233,82 @@ export function normalizeSection(input: Record<string, unknown>, existing?: Cust
         reminder = { enabled: true, daysBefore, text, patternCode };
       }
     }
-    return {
+    const out: SectionField = {
       key,
       label,
       type,
-      required: Boolean(f.required),
-      showInList: f.showInList === undefined ? i < 4 : Boolean(f.showInList),
+      required: type === "info" || type === "formula" ? false : Boolean(f.required),
+      showInList: type === "info" ? false : f.showInList === undefined ? i < 4 : Boolean(f.showInList),
       options,
       help: str(f.help, 120),
-      unit: type === "number" ? str(f.unit, 15) : "",
+      unit: type === "number" || type === "formula" ? str(f.unit, 15) : "",
       multiple: type === "service" ? Boolean(f.multiple) : false,
       reminder,
     };
+    if (type === "formula") out.formula = str(f.formula, 300);
+    if (type === "signature" || type === "info") out.content = String(f.content ?? "").trim().slice(0, 5000);
+    if (type === "info" && !out.content) throw new Error(`فیلد «${label}»: متن را بنویسید`);
+    if (type === "bodymap") out.map = f.map === "body" ? "body" : "face";
+    if (type === "table") {
+      const rawCols = Array.isArray(f.columns) ? f.columns : [];
+      const colSeen = new Set<string>();
+      out.columns = rawCols.slice(0, 8).map((c, j) => {
+        const col = (c ?? {}) as Record<string, unknown>;
+        const colLabel = str(col.label, 40);
+        if (!colLabel) throw new Error(`فیلد «${label}»: نام ستون ${j + 1} خالی است`);
+        const colType = (TABLE_COLUMN_TYPES as readonly string[]).includes(String(col.type)) ? (col.type as TableColumnType) : "text";
+        let colKey = String(col.key ?? "");
+        if (!/^c_[0-9a-f]{6}$/.test(colKey) || colSeen.has(colKey)) colKey = `c_${crypto.randomBytes(3).toString("hex")}`;
+        colSeen.add(colKey);
+        const colOptions = colType === "select"
+          ? [...new Set((Array.isArray(col.options) ? col.options : []).map((o) => str(o, 40)).filter(Boolean))].slice(0, 30)
+          : [];
+        if (colType === "select" && colOptions.length < 2) throw new Error(`فیلد «${label}»، ستون «${colLabel}»: دست‌کم دو گزینه بنویسید`);
+        return { key: colKey, label: colLabel, type: colType, options: colOptions };
+      });
+      if (out.columns.length === 0) throw new Error(`فیلد «${label}»: دست‌کم یک ستون لازم است`);
+    }
+    if (f.showIf && typeof f.showIf === "object") {
+      const c = f.showIf as Record<string, unknown>;
+      if (c.field) {
+        out.showIf = {
+          field: String(c.field),
+          op: (SHOW_IF_OPS as readonly string[]).includes(String(c.op)) ? (c.op as ShowIfOp) : "filled",
+          value: str(c.value, 60),
+        };
+      }
+    }
+    return out;
+  });
+  // شرط نمایش و فرمول فقط به فیلدهای بالاتر از خودشان ارجاع می‌دهند
+  fields.forEach((f, i) => {
+    const earlier = fields.slice(0, i);
+    if (f.showIf) {
+      const ctl = earlier.find((x) => x.key === f.showIf!.field);
+      if (!ctl) throw new Error(`فیلد «${f.label}»: شرط نمایش باید به یکی از فیلدهای بالاتر وابسته باشد`);
+      if ((f.showIf.op === "is" || f.showIf.op === "not") && !(ctl.type === "select" || ctl.type === "multiselect")) {
+        throw new Error(`فیلد «${f.label}»: شرط «برابر با» فقط برای فیلدهای انتخابی است`);
+      }
+      if ((f.showIf.op === "checked" || f.showIf.op === "unchecked") && ctl.type !== "checkbox") {
+        throw new Error(`فیلد «${f.label}»: شرط «تیک خورده» فقط برای فیلد بله/خیر است`);
+      }
+      if ((f.showIf.op === "is" || f.showIf.op === "not") && !ctl.options.includes(f.showIf.value)) {
+        throw new Error(`فیلد «${f.label}»: گزینهٔ شرط نمایش را انتخاب کنید`);
+      }
+    }
+    if (f.type === "formula") {
+      if (!f.formula) throw new Error(`فیلد «${f.label}»: فرمول را بنویسید`);
+      for (const ref of formulaRefs(f.formula)) {
+        const t = earlier.find((x) => x.key === ref);
+        if (!t) throw new Error(`فیلد «${f.label}»: فرمول به فیلدی ناشناخته یا پایین‌تر از خودش ارجاع می‌دهد`);
+        if (!NUMERIC_TYPES.has(t.type)) throw new Error(`فیلد «${f.label}»: «${t.label}» عددی نیست و در فرمول به کار نمی‌رود`);
+      }
+      try {
+        evalFormula(f.formula, () => 1);
+      } catch {
+        throw new Error(`فیلد «${f.label}»: فرمول درست نیست`);
+      }
+    }
   });
   for (const t of ["product", "appointment"] as const) {
     if (fields.filter((f) => f.type === t).length > 1) throw new Error(`هر بخش فقط یک فیلد «${t === "product" ? "کالا از انبار" : "نوبت بعدی"}» می‌تواند داشته باشد`);
@@ -316,6 +409,8 @@ export function normalizeValues(section: CustomSection, raw: unknown): Record<st
   const input = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
   const out: Record<string, unknown> = {};
   for (const f of section.fields) {
+    if (f.type === "info" || f.type === "formula") continue;
+    if (!isVisible(f, out)) continue;
     const v = input[f.key];
     const empty = v === undefined || v === null || v === "" || (Array.isArray(v) && v.length === 0);
     if (empty) {
@@ -440,6 +535,54 @@ export function normalizeValues(section: CustomSection, raw: unknown): Record<st
         out[f.key] = { record: true, amount: Math.round(amount), method };
         break;
       }
+      case "signature": {
+        const name = String(v);
+        if (!PHOTO_NAME.test(name)) throw new Error(`«${f.label}»: امضا ثبت نشده است`);
+        out[f.key] = name;
+        break;
+      }
+      case "bodymap": {
+        const marks = (Array.isArray(v) ? v : []).slice(0, MAX_MARKERS).flatMap((m) => {
+          const o = (m ?? {}) as Record<string, unknown>;
+          const x = Number(o.x), y = Number(o.y);
+          if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > 100 || y < 0 || y > 100) return [];
+          return [{ x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, note: str(o.note, 60) }];
+        });
+        if (marks.length === 0 && f.required) throw new Error(`«${f.label}»: دست‌کم یک نقطه علامت بزنید`);
+        if (marks.length) out[f.key] = marks;
+        break;
+      }
+      case "table": {
+        const cols = f.columns ?? [];
+        const rows: Record<string, unknown>[] = [];
+        for (const r of (Array.isArray(v) ? v : []).slice(0, MAX_TABLE_ROWS)) {
+          const o = (r ?? {}) as Record<string, unknown>;
+          const row: Record<string, unknown> = {};
+          for (const c of cols) {
+            const cv = o[c.key];
+            if (cv === undefined || cv === null || cv === "") continue;
+            if (c.type === "number" || c.type === "money") {
+              const n = Number(toLatinDigits(String(cv)).replace(/[,٬\s]/g, ""));
+              if (!Number.isFinite(n)) throw new Error(`«${f.label}»، ستون «${c.label}» باید عدد باشد`);
+              row[c.key] = c.type === "money" ? Math.round(n) : n;
+            } else if (c.type === "date") {
+              if (!/^\d{4}-\d{2}-\d{2}$/.test(String(cv))) throw new Error(`«${f.label}»، ستون «${c.label}»: تاریخ درست نیست`);
+              row[c.key] = String(cv);
+            } else if (c.type === "select") {
+              if (!c.options.includes(String(cv))) throw new Error(`«${f.label}»، ستون «${c.label}»: گزینهٔ نامعتبر`);
+              row[c.key] = String(cv);
+            } else if (c.type === "checkbox") {
+              if (cv === true || cv === "true" || cv === 1) row[c.key] = true;
+            } else {
+              row[c.key] = String(cv).trim().slice(0, 200);
+            }
+          }
+          if (Object.keys(row).length) rows.push(row);
+        }
+        if (rows.length === 0 && f.required) throw new Error(`«${f.label}»: دست‌کم یک ردیف پر کنید`);
+        if (rows.length) out[f.key] = rows;
+        break;
+      }
       case "photo": {
         const arr = (Array.isArray(v) ? v : [v]).map(String).filter((s) => PHOTO_NAME.test(s));
         if (arr.length > MAX_PHOTOS_PER_FIELD) throw new Error(`«${f.label}»: حداکثر ${MAX_PHOTOS_PER_FIELD} عکس`);
@@ -452,11 +595,142 @@ export function normalizeValues(section: CustomSection, raw: unknown): Record<st
   return out;
 }
 
+// ── Conditions and formulas ───────────────────────────────────────────────────
+
+/** Whether a field is shown, given the (tidy) values of the fields above it. */
+export function isVisible(f: SectionField, values: Record<string, unknown>): boolean {
+  const c = f.showIf;
+  if (!c) return true;
+  const v = values[c.field];
+  switch (c.op) {
+    case "is":
+      return Array.isArray(v) ? v.includes(c.value) : v === c.value;
+    case "not":
+      return Array.isArray(v) ? !v.includes(c.value) : v !== c.value;
+    case "checked":
+      return v === true;
+    case "unchecked":
+      return v !== true;
+    case "filled":
+      return !(v === undefined || v === null || v === "" || v === false || (Array.isArray(v) && v.length === 0));
+    case "empty":
+      return v === undefined || v === null || v === "" || v === false || (Array.isArray(v) && v.length === 0);
+  }
+  return true;
+}
+
+export function formulaRefs(formula: string): string[] {
+  return [...formula.matchAll(/\{(f_[0-9a-f]{8})\}/g)].map((m) => m[1]);
+}
+
+/**
+ * Evaluates + - * / % and parentheses over numbers and {field} references. Throws on a syntax
+ * error; division by zero gives null.
+ */
+export function evalFormula(formula: string, value: (key: string) => number): number | null {
+  const src = toLatinDigits(formula).replace(/×/g, "*").replace(/÷/g, "/").replace(/[٫]/g, ".").replace(/٪/g, "%");
+  const tokens = src.match(/\{f_[0-9a-f]{8}\}|\d+(?:\.\d+)?|[-+*/%()]|\S/g) ?? [];
+  let i = 0;
+  let divZero = false;
+  const peek = () => tokens[i];
+  const expr = (): number => {
+    let a = term();
+    while (peek() === "+" || peek() === "-") a = tokens[i++] === "+" ? a + term() : a - term();
+    return a;
+  };
+  const term = (): number => {
+    let a = factor();
+    while (peek() === "*" || peek() === "/") {
+      const op = tokens[i++];
+      const b = factor();
+      if (op === "*") a *= b;
+      else if (b === 0) { divZero = true; a = 0; } else a /= b;
+    }
+    return a;
+  };
+  // «۱۰ ٪» یعنی ۰٫۱
+  const factor = (): number => {
+    let a = atom();
+    while (peek() === "%") {
+      i++;
+      a /= 100;
+    }
+    return a;
+  };
+  const atom = (): number => {
+    const t = tokens[i++];
+    if (t === undefined) throw new Error("ناتمام");
+    if (t === "-") return -atom();
+    if (t === "+") return atom();
+    if (t === "(") {
+      const a = expr();
+      if (tokens[i++] !== ")") throw new Error("پرانتز");
+      return a;
+    }
+    if (/^\d/.test(t)) return Number(t);
+    const m = /^\{(f_[0-9a-f]{8})\}$/.exec(t);
+    if (m) return value(m[1]);
+    throw new Error(`نماد نامعتبر ${t}`);
+  };
+  if (tokens.length === 0) throw new Error("خالی");
+  const result = expr();
+  if (i !== tokens.length) throw new Error("اضافه");
+  if (divZero || !Number.isFinite(result)) return null;
+  return Math.round(result * 100) / 100;
+}
+
+/** Number a field contributes to formulas. */
+function numericValue(f: SectionField | undefined, v: unknown): number {
+  if (!f || v === undefined || v === null || v === "") return 0;
+  switch (f.type) {
+    case "checkbox":
+      return v === true ? 1 : 0;
+    case "service":
+      return (Array.isArray(v) ? v : [v]).reduce((a: number, o) => a + (Number((o as { price?: number }).price) || 0), 0);
+    case "payment":
+      return Number((v as { amount?: number }).amount) || 0;
+    case "product":
+      return (Array.isArray(v) ? v : []).reduce((a: number, o) => a + (Number((o as { qty?: number }).qty) || 0), 0);
+    default:
+      return Number(v) || 0;
+  }
+}
+
+/** Fills in formula fields (after linked values such as service prices are known). */
+export function applyFormulas(section: CustomSection, data: Record<string, unknown>): void {
+  for (const f of section.fields) {
+    if (f.type !== "formula" || !f.formula) continue;
+    if (!isVisible(f, data)) {
+      delete data[f.key];
+      continue;
+    }
+    try {
+      const r = evalFormula(f.formula, (k) => numericValue(section.fields.find((x) => x.key === k), data[k]));
+      if (r === null) delete data[f.key];
+      else data[f.key] = r;
+    } catch {
+      delete data[f.key];
+    }
+  }
+}
+
 /** Text of one value for CSV, search and SMS. */
 const METHOD_LABELS: Record<string, string> = { cash: "نقد", card: "کارت", transfer: "کارت به کارت", insurance: "بیمه" };
 
 export function valueText(f: SectionField, v: unknown): string {
   if (v === undefined || v === null || v === "") return "";
+  if (f.type === "signature") return "امضا شده";
+  if (f.type === "formula") return `${Number(v).toLocaleString("en-US")}${f.unit ? ` ${f.unit}` : ""}`;
+  if (f.type === "bodymap") {
+    const marks = Array.isArray(v) ? (v as { note?: string }[]) : [];
+    return marks.map((m, i) => `${i + 1}${m.note ? `: ${m.note}` : ""}`).join("، ");
+  }
+  if (f.type === "table") {
+    const cols = f.columns ?? [];
+    return (Array.isArray(v) ? (v as Record<string, unknown>[]) : [])
+      .map((r) => cols.map((c) => (r[c.key] === undefined ? "" : r[c.key] === true ? `${c.label}✓` : `${c.label}: ${r[c.key]}`)).filter(Boolean).join("، "))
+      .join(" | ");
+  }
   if (f.type === "checkbox") return v ? "بله" : "خیر";
   if (f.type === "service" && Array.isArray(v)) {
     return (v as { name?: string; price?: number | null }[]).map((o) => `${o.name ?? ""}${o.price != null ? ` (${o.price.toLocaleString("en-US")})` : ""}`).join("، ");
@@ -480,7 +754,12 @@ export function valueText(f: SectionField, v: unknown): string {
 
 // ── Ready-made sections the admin can start from ───────────────────────────────
 
-type TemplateField = Partial<SectionField> & { label: string; type: FieldType };
+type TemplateField = Partial<Omit<SectionField, "showIf">> & {
+  label: string;
+  type: FieldType;
+  /** در قالب‌ها، field نام فیلد است (پنل مدیر آن را به کلید تبدیل می‌کند) */
+  showIf?: { field: string; op: ShowIfOp; value: string };
+};
 export interface SectionTemplate {
   id: string;
   name: string;
@@ -544,15 +823,68 @@ export const SECTION_TEMPLATES: SectionTemplate[] = [
   },
   {
     id: "consent",
-    name: "رضایت‌نامه",
+    name: "رضایت‌نامه با امضا",
     icon: "file-text",
-    description: "ثبت رضایت‌نامهٔ امضاشده با عکس",
+    description: "پرسش‌های پزشکی، متن رضایت‌نامه و امضای مراجع روی گوشی یا تبلت",
     patientLink: "required",
     fields: [
-      { label: "نوع خدمت", type: "text", required: true },
-      { label: "تاریخ", type: "date", required: true },
-      { label: "عکس رضایت‌نامهٔ امضاشده", type: "photo", required: true },
-      { label: "حساسیت/بیماری اعلام‌شده", type: "textarea", showInList: false },
+      { label: "نوع خدمت", type: "service", required: true },
+      { label: "بیماری زمینه‌ای دارید؟", type: "checkbox" },
+      { label: "کدام بیماری؟", type: "text", required: true, showIf: { field: "بیماری زمینه‌ای دارید؟", op: "checked", value: "" }, showInList: false },
+      { label: "حساسیت دارویی دارید؟", type: "checkbox", showInList: false },
+      { label: "نوع حساسیت", type: "text", required: true, showIf: { field: "حساسیت دارویی دارید؟", op: "checked", value: "" }, showInList: false },
+      { label: "باردار یا شیرده هستید؟", type: "checkbox", showInList: false },
+      {
+        label: "امضای مراجع",
+        type: "signature",
+        required: true,
+        content:
+          "اینجانب با آگاهی کامل از روش درمان، عوارض احتمالی و مراقبت‌های پس از آن که توسط پزشک توضیح داده شد، رضایت خود را برای انجام این خدمت اعلام می‌کنم. " +
+          "پاسخ پرسش‌های بالا را با صداقت داده‌ام و مسئولیت اطلاعات نادرست با اینجانب است.",
+      },
+    ],
+  },
+  {
+    id: "injection",
+    name: "تزریق بوتاکس و فیلر",
+    icon: "syringe",
+    description: "نقطه‌گذاری روی صورت، ماده و تعداد واحد، محاسبهٔ خودکار مبلغ و پیگیری",
+    patientLink: "required",
+    fields: [
+      { label: "نوع تزریق", type: "select", required: true, options: ["بوتاکس", "فیلر", "مزوتراپی", "PRP"] },
+      { label: "برند / ماده", type: "text" },
+      { label: "نقاط تزریق", type: "bodymap", map: "face", showInList: false },
+      { label: "تعداد واحد / سی‌سی", type: "number", required: true, unit: "واحد" },
+      { label: "قیمت هر واحد", type: "money" },
+      { label: "مبلغ کل", type: "formula", formula: "{تعداد واحد / سی‌سی} * {قیمت هر واحد}", unit: "تومان" },
+      { label: "شمارهٔ سری (LOT)", type: "text", showInList: false },
+      { label: "عکس قبل", type: "photo", showInList: false },
+      { label: "تاریخ تاچ‌آپ", type: "date", showIf: { field: "نوع تزریق", op: "is", value: "بوتاکس" }, reminder: { enabled: true, daysBefore: 1, text: "{نام} عزیز، فردا ({تاریخ}) زمان تاچ‌آپ بوتاکس شما در {مطب} است.", patternCode: "" } },
+    ],
+  },
+  {
+    id: "laser_course",
+    name: "دورهٔ لیزر",
+    icon: "sun",
+    description: "همهٔ جلسات یک دوره در یک جدول: تاریخ، ناحیه، انرژی دستگاه و واکنش پوست",
+    patientLink: "required",
+    fields: [
+      { label: "ناحیهٔ اصلی", type: "select", required: true, options: ["صورت", "زیر بغل", "دست", "پا", "بیکینی", "کل بدن"] },
+      { label: "نوع پوست (فیتزپاتریک)", type: "select", options: ["I", "II", "III", "IV", "V", "VI"] },
+      {
+        label: "جلسات",
+        type: "table",
+        showInList: false,
+        columns: [
+          { key: "c_000001", label: "تاریخ", type: "date", options: [] },
+          { key: "c_000002", label: "انرژی (ژول)", type: "number", options: [] },
+          { key: "c_000003", label: "اندازهٔ پالس", type: "text", options: [] },
+          { key: "c_000004", label: "واکنش پوست", type: "select", options: ["بدون واکنش", "قرمزی خفیف", "قرمزی شدید", "تاول"] },
+          { key: "c_000005", label: "مبلغ", type: "money", options: [] },
+        ],
+      },
+      { label: "تعداد جلسات پیشنهادی", type: "number", unit: "جلسه" },
+      { label: "توضیحات", type: "textarea", showInList: false },
     ],
   },
   {

@@ -20,6 +20,7 @@ import { LOCKED_MESSAGE } from "./features";
 import {
   MAX_PHOTOS_PER_FIELD,
   PHOTO_NAME,
+  applyFormulas,
   getSection,
   normalizeValues,
   sectionAccess,
@@ -108,6 +109,7 @@ function photosIn(section: CustomSection, data: Record<string, unknown>): string
   const out: string[] = [];
   for (const f of section.fields) {
     if (f.type === "photo" && Array.isArray(data[f.key])) out.push(...(data[f.key] as string[]));
+    if (f.type === "signature" && typeof data[f.key] === "string") out.push(data[f.key] as string);
   }
   return out;
 }
@@ -525,6 +527,7 @@ router.post("/custom-sections/:key/records", async (req, res) => {
     if (sendSaveError(err, res)) return;
     throw err;
   }
+  applyFormulas(section, data);
   const now = Math.floor(Date.now() / 1000);
   const [row] = await db
     .insert(customRecordsTable)
@@ -565,6 +568,7 @@ router.put("/custom-sections/:key/records/:id", async (req, res) => {
     if (sendSaveError(err, res)) return;
     throw err;
   }
+  applyFormulas(section, data);
   const active = new Set(section.fields.map((f) => f.key));
   const kept = Object.fromEntries(Object.entries(oldData).filter(([k]) => !active.has(k)));
   const merged = { ...kept, ...data };

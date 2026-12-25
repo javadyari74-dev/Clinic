@@ -16,7 +16,11 @@ import { useToast } from "@/hooks/use-toast";
 import { toPersianDigits } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { navItems } from "@/components/layout";
-import { FIELD_TYPE_LABELS, SECTION_ICON_MAP, sectionIcon, type FieldType, type PatientLink, type SectionField } from "@/lib/custom-sections";
+import {
+  FIELD_TYPE_LABELS, SECTION_ICON_MAP, TABLE_COLUMN_LABELS, sectionIcon,
+  type FieldType, type PatientLink, type SectionField, type ShowIfOp, type TableColumn, type TableColumnType,
+} from "@/lib/custom-sections";
+import { NUMERIC_TYPES, formulaFromLabels, formulaToLabels, randomColumnKey, randomFieldKey } from "@/lib/section-logic";
 
 export interface AdminApi {
   call: <T>(path: string, init?: RequestInit) => Promise<T>;
@@ -59,8 +63,8 @@ const PATIENT_LINK_LABELS: Record<PatientLink, string> = {
   none: "بدون بیمار (مثل فهرست دستگاه‌ها)",
 };
 
-let tmpCounter = 0;
-const tmpKey = () => `tmp_${++tmpCounter}`;
+// کلید فیلد همین‌جا ساخته می‌شود تا شرط نمایش و فرمول پیش از اولین ذخیره هم به آن ارجاع دهند
+const tmpKey = () => randomFieldKey();
 
 function blankField(type: FieldType = "text"): SectionField {
   return { key: tmpKey(), label: "", type, required: false, showInList: true, options: [], help: "", unit: "", reminder: null };
@@ -87,15 +91,25 @@ function fromTemplate(t: Template): Draft {
     icon: t.icon,
     description: t.description,
     patientLink: t.patientLink,
-    fields: t.fields.map((f, i) => ({
+    fields: linkTemplateRefs(t.fields.map((f, i) => ({
       ...blankField(f.type ?? "text"),
       ...f,
       key: tmpKey(),
       options: f.options ?? [],
       showInList: f.showInList ?? i < 4,
       reminder: f.reminder ?? null,
-    })),
+      columns: f.columns?.map((c) => ({ ...c, key: randomColumnKey(), options: c.options ?? [] })),
+    }))),
   };
+}
+
+/** Templates name fields by label in formulas and conditions; turn those into the new keys. */
+function linkTemplateRefs(fields: SectionField[]): SectionField[] {
+  return fields.map((f) => ({
+    ...f,
+    formula: f.formula ? formulaFromLabels(f.formula, fields) : f.formula,
+    showIf: f.showIf ? { ...f.showIf, field: fields.find((x) => x.label === f.showIf!.field)?.key ?? f.showIf.field } : f.showIf,
+  }));
 }
 
 // کلیدهای موقت (فیلدهای تازه) فرستاده نمی‌شوند تا سرور کلید واقعی بسازد
@@ -416,6 +430,7 @@ function SectionEditor({
                 <FieldEditor
                   key={f.key}
                   field={f}
+                  earlier={d.fields.slice(0, i)}
                   index={i}
                   count={d.fields.length}
                   open={openField === f.key}
@@ -510,6 +525,7 @@ function SectionEditor({
 
 function FieldEditor({
   field: f,
+  earlier,
   index,
   count,
   open,
@@ -520,6 +536,7 @@ function FieldEditor({
   onRemove,
 }: {
   field: SectionField;
+  earlier: SectionField[];
   index: number;
   count: number;
   open: boolean;
@@ -558,7 +575,13 @@ function FieldEditor({
             </div>
             <div className="space-y-1">
               <Label className="text-xs">نوع</Label>
-              <Select value={f.type} onValueChange={(v) => onChange({ type: v as FieldType, reminder: v === "date" ? f.reminder : null })}>
+              <Select value={f.type} onValueChange={(v) => onChange({
+                type: v as FieldType,
+                reminder: v === "date" ? f.reminder : null,
+                columns: v === "table" && !f.columns?.length
+                  ? [{ key: randomColumnKey(), label: "تاریخ", type: "date", options: [] }, { key: randomColumnKey(), label: "توضیح", type: "text", options: [] }]
+                  : f.columns,
+              })}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {(Object.keys(FIELD_TYPE_LABELS) as FieldType[]).map((t) => <SelectItem key={t} value={t}>{FIELD_TYPE_LABELS[t]}</SelectItem>)}
@@ -579,6 +602,30 @@ function FieldEditor({
               />
             </div>
           )}
+          {f.type === "formula" && <FormulaEditor field={f} earlier={earlier} onChange={onChange} />}
+          {f.type === "table" && <ColumnsEditor columns={f.columns ?? []} onChange={(columns) => onChange({ columns })} />}
+          {f.type === "bodymap" && (
+            <div className="space-y-1">
+              <Label className="text-xs">تصویر</Label>
+              <div className="flex gap-2">
+                {([["face", "صورت"], ["body", "بدن (جلو و پشت)"]] as const).map(([k, label]) => (
+                  <button key={k} type="button" onClick={() => onChange({ map: k })}
+                    className={cn("rounded-full border px-3 py-1 text-xs", (f.map ?? "face") === k ? "border-primary bg-primary text-primary-foreground" : "hover:bg-muted")}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <p className="text-[11px] text-muted-foreground">در فرم، روی تصویر نقطه می‌گذارند و برای هر نقطه توضیح می‌نویسند (مثلاً نقاط تزریق و تعداد واحد).</p>
+            </div>
+          )}
+          {(f.type === "signature" || f.type === "info") && (
+            <div className="space-y-1">
+              <Label className="text-xs">{f.type === "signature" ? "متن رضایت‌نامه (بالای کادر امضا نشان داده و چاپ می‌شود)" : "متن"}</Label>
+              <Textarea rows={6} value={f.content ?? ""} onChange={(e) => onChange({ content: e.target.value })} maxLength={5000} />
+              {f.type === "signature" && <p className="text-[11px] text-muted-foreground">مراجع با انگشت روی گوشی یا تبلت امضا می‌کند؛ امضا با متن و تاریخ در چاپ رکورد می‌آید.</p>}
+            </div>
+          )}
+          {earlier.length > 0 && <ShowIfEditor field={f} earlier={earlier} onChange={onChange} />}
           {f.type === "number" && (
             <div className="space-y-1">
               <Label className="text-xs">واحد (اختیاری)</Label>
@@ -690,14 +737,146 @@ function FormPreview({ draft }: { draft: Draft }) {
             <div className="flex flex-wrap gap-1">{f.options.map((o) => <span key={o} className="rounded-full border bg-background px-2 py-0.5 text-xs">{o}</span>)}</div>
           ) : f.type === "photo" ? (
             <div className="grid h-16 w-16 place-items-center rounded-xl border-2 border-dashed text-[10px] text-muted-foreground">عکس</div>
+          ) : f.type === "signature" ? (
+            <div className="space-y-1">
+              {f.content && <div className="line-clamp-3 rounded-md border bg-background p-2 text-[11px] text-muted-foreground">{f.content}</div>}
+              <div className="grid h-16 place-items-center rounded-xl border-2 border-dashed bg-white text-[10px] text-muted-foreground">کادر امضا</div>
+            </div>
+          ) : f.type === "info" ? (
+            <div className="rounded-md border-r-4 border-primary bg-primary/5 p-2 text-[11px] text-muted-foreground line-clamp-3">{f.content}</div>
+          ) : f.type === "table" ? (
+            <div className="flex gap-1 overflow-x-auto rounded-md border bg-background p-2 text-[10px]">
+              {(f.columns ?? []).map((c) => <span key={c.key} className="shrink-0 rounded bg-muted px-1.5 py-0.5">{c.label}</span>)}
+              <span className="shrink-0 text-muted-foreground">＋ ردیف</span>
+            </div>
+          ) : f.type === "bodymap" ? (
+            <div className="grid h-20 place-items-center rounded-xl border bg-white text-[11px] text-muted-foreground">{f.map === "body" ? "تصویر بدن" : "تصویر صورت"} — نقطه‌گذاری</div>
           ) : (
             <div className="flex h-9 items-center rounded-md border bg-background px-3 text-xs text-muted-foreground">
-              {f.type === "select" ? f.options[0] ?? "انتخاب" : f.type === "date" ? "۱۴۰۵/۰۱/۰۱" : f.type === "service" ? (f.multiple ? "＋ افزودن خدمت — جمع مبلغ" : "انتخاب خدمت — قیمت") : f.type === "product" ? "＋ افزودن کالا از انبار" : f.type === "appointment" ? "☐ ثبت نوبت بعدی — تاریخ و ساعت" : f.type === "staff" ? "انتخاب کارمند / پزشک" : f.type === "payment" ? "☐ همین الان در صندوق ثبت شود" : f.unit || ""}
+              {f.type === "select" ? f.options[0] ?? "انتخاب" : f.type === "date" ? "۱۴۰۵/۰۱/۰۱" : f.type === "service" ? (f.multiple ? "＋ افزودن خدمت — جمع مبلغ" : "انتخاب خدمت — قیمت") : f.type === "product" ? "＋ افزودن کالا از انبار" : f.type === "appointment" ? "☐ ثبت نوبت بعدی — تاریخ و ساعت" : f.type === "staff" ? "انتخاب کارمند / پزشک" : f.type === "payment" ? "☐ همین الان در صندوق ثبت شود" : f.type === "formula" ? `= محاسبهٔ خودکار ${f.unit}` : f.unit || ""}
             </div>
           )}
+          {f.showIf && <p className="text-[10px] text-primary">نمایش شرطی</p>}
           {f.help && <p className="text-[11px] text-muted-foreground">{f.help}</p>}
         </div>
       ))}
+    </div>
+  );
+}
+
+const SHOW_IF_LABELS: Record<ShowIfOp, string> = {
+  is: "برابر باشد با", not: "برابر نباشد با", checked: "تیک خورده باشد", unchecked: "تیک نخورده باشد", filled: "پر شده باشد", empty: "خالی باشد",
+};
+
+function ShowIfEditor({ field: f, earlier, onChange }: { field: SectionField; earlier: SectionField[]; onChange: (p: Partial<SectionField>) => void }) {
+  const candidates = earlier.filter((x) => x.type !== "info" && x.type !== "formula");
+  const ctl = candidates.find((x) => x.key === f.showIf?.field);
+  const ops: ShowIfOp[] = !ctl ? [] : ctl.type === "select" || ctl.type === "multiselect" ? ["is", "not", "filled", "empty"] : ctl.type === "checkbox" ? ["checked", "unchecked"] : ["filled", "empty"];
+  if (!candidates.length) return null;
+  return (
+    <div className="space-y-2 rounded-xl border p-2">
+      <label className="flex items-center gap-2 text-xs font-medium">
+        <Switch
+          checked={Boolean(f.showIf)}
+          onCheckedChange={(on) => {
+            if (!on) return onChange({ showIf: null });
+            const c = candidates[candidates.length - 1];
+            const op: ShowIfOp = c.type === "checkbox" ? "checked" : c.type === "select" || c.type === "multiselect" ? "is" : "filled";
+            onChange({ showIf: { field: c.key, op, value: op === "is" ? c.options[0] ?? "" : "" } });
+          }}
+        />
+        نمایش شرطی (فقط وقتی فیلد دیگری مقدار خاصی دارد)
+      </label>
+      {f.showIf && (
+        <div className="grid gap-2 sm:grid-cols-3">
+          <Select
+            value={f.showIf.field}
+            onValueChange={(k) => {
+              const c = candidates.find((x) => x.key === k)!;
+              const op: ShowIfOp = c.type === "checkbox" ? "checked" : c.type === "select" || c.type === "multiselect" ? "is" : "filled";
+              onChange({ showIf: { field: k, op, value: op === "is" ? c.options[0] ?? "" : "" } });
+            }}
+          >
+            <SelectTrigger className="text-xs"><SelectValue placeholder="فیلد" /></SelectTrigger>
+            <SelectContent>{candidates.map((c) => <SelectItem key={c.key} value={c.key}>{c.label || "بدون نام"}</SelectItem>)}</SelectContent>
+          </Select>
+          <Select value={f.showIf.op} onValueChange={(op) => onChange({ showIf: { ...f.showIf!, op: op as ShowIfOp, value: op === "is" || op === "not" ? f.showIf!.value || ctl?.options[0] || "" : "" } })}>
+            <SelectTrigger className="text-xs"><SelectValue /></SelectTrigger>
+            <SelectContent>{ops.map((o) => <SelectItem key={o} value={o}>{SHOW_IF_LABELS[o]}</SelectItem>)}</SelectContent>
+          </Select>
+          {(f.showIf.op === "is" || f.showIf.op === "not") && ctl && (
+            <Select value={f.showIf.value || undefined} onValueChange={(v) => onChange({ showIf: { ...f.showIf!, value: v } })}>
+              <SelectTrigger className="text-xs"><SelectValue placeholder="گزینه" /></SelectTrigger>
+              <SelectContent>{ctl.options.map((o) => <SelectItem key={o} value={o}>{o}</SelectItem>)}</SelectContent>
+            </Select>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function FormulaEditor({ field: f, earlier, onChange }: { field: SectionField; earlier: SectionField[]; onChange: (p: Partial<SectionField>) => void }) {
+  const numeric = earlier.filter((x) => NUMERIC_TYPES.has(x.type));
+  const text = formulaToLabels(f.formula ?? "", earlier);
+  return (
+    <div className="space-y-2 rounded-xl border p-2">
+      <Label className="text-xs">فرمول</Label>
+      <Input dir="rtl" value={text} onChange={(e) => onChange({ formula: formulaFromLabels(e.target.value, earlier) })} placeholder="{تعداد واحد} * {قیمت هر واحد}" />
+      {numeric.length ? (
+        <div className="flex flex-wrap gap-1">
+          {numeric.map((x) => (
+            <button key={x.key} type="button" onClick={() => onChange({ formula: `${f.formula ?? ""}{${x.key}}` })} className="rounded-full border bg-background px-2 py-0.5 text-[11px] hover:bg-muted">
+              ＋ {x.label}
+            </button>
+          ))}
+          {["+", "-", "×", "÷", "(", ")"].map((op) => (
+            <button key={op} type="button" onClick={() => onChange({ formula: `${f.formula ?? ""} ${op === "×" ? "*" : op === "÷" ? "/" : op} ` })} className="w-7 rounded-full border bg-background py-0.5 text-[11px] hover:bg-muted">
+              {op}
+            </button>
+          ))}
+        </div>
+      ) : (
+        <p className="text-[11px] text-amber-700">اول فیلد عددی (عدد، مبلغ، خدمت، بله/خیر…) را بالاتر از این فیلد بسازید.</p>
+      )}
+      <p className="text-[11px] text-muted-foreground">
+        عدد، {"{نام فیلد}"} و + − × ÷ ( ) و ٪ (مثلاً {"{مبلغ} * 10 %"}). مقدار «خدمت» جمع قیمت‌ها، «بله/خیر» یک یا صفر است.
+      </p>
+      <div className="flex items-center gap-2 text-xs">
+        <span className="shrink-0">واحد نتیجه:</span>
+        <Input className="h-8 w-32" value={f.unit} onChange={(e) => onChange({ unit: e.target.value })} maxLength={15} placeholder="تومان، واحد…" />
+      </div>
+    </div>
+  );
+}
+
+function ColumnsEditor({ columns, onChange }: { columns: TableColumn[]; onChange: (c: TableColumn[]) => void }) {
+  const set = (i: number, p: Partial<TableColumn>) => onChange(columns.map((c, j) => (j === i ? { ...c, ...p } : c)));
+  return (
+    <div className="space-y-2 rounded-xl border p-2">
+      <Label className="text-xs">ستون‌های جدول (حداکثر ۸)</Label>
+      {columns.map((c, i) => (
+        <div key={c.key} className="space-y-1 rounded-lg bg-muted/40 p-2">
+          <div className="flex items-center gap-2">
+            <Input className="h-8" value={c.label} placeholder="نام ستون" maxLength={40} onChange={(e) => set(i, { label: e.target.value })} />
+            <Select value={c.type} onValueChange={(t) => set(i, { type: t as TableColumnType })}>
+              <SelectTrigger className="h-8 w-28 text-xs"><SelectValue /></SelectTrigger>
+              <SelectContent>{(Object.keys(TABLE_COLUMN_LABELS) as TableColumnType[]).map((t) => <SelectItem key={t} value={t}>{TABLE_COLUMN_LABELS[t]}</SelectItem>)}</SelectContent>
+            </Select>
+            <button type="button" onClick={() => onChange(columns.filter((_, j) => j !== i))} className="rounded p-1 text-destructive hover:bg-destructive/10" aria-label="حذف ستون">
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          {c.type === "select" && (
+            <Input className="h-8 text-xs" placeholder="گزینه‌ها با ویرگول: کم، متوسط، زیاد" defaultValue={c.options.join("، ")}
+              onChange={(e) => set(i, { options: e.target.value.split(/[،,]/).map((x) => x.trim()).filter(Boolean) })} />
+          )}
+        </div>
+      ))}
+      <Button type="button" variant="outline" size="sm" disabled={columns.length >= 8}
+        onClick={() => onChange([...columns, { key: randomColumnKey(), label: "", type: "text", options: [] }])}>
+        <Plus className="h-4 w-4" /> ستون
+      </Button>
     </div>
   );
 }
