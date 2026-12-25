@@ -10,6 +10,7 @@ import { normalizePhone } from "../lib/sms";
 import { logger } from "../lib/logger";
 import { FEATURES, effectivePlan, isOnSale, listPlans } from "./plans";
 import { findLoginTenant, refreshTenantLogins } from "./logins";
+import { allow, blocked, clear, record } from "./throttle";
 import { smsUsedThisMonth } from "./central-sms";
 import { requestOtp, verifyOtp } from "./otp";
 import { createTenant, getClinicDb, getTenant, getTenantByCode, getTenantByOwnerPhone, clinicDbPath, touchTenant, type TenantRow } from "./tenants";
@@ -35,6 +36,9 @@ function clientIp(req: Parameters<RequestHandler>[0]): string {
 // database.
 const NO_CLINIC_PATHS = [/^\/healthz/, /^\/platform\//, /^\/platform-admin(\/|$)/];
 
+const LOGIN_FAILS = 8;
+const LOGIN_WINDOW = 15 * 60_000;
+
 export const resolveClinic: RequestHandler = (req, res, next) => {
   if (!isMultiTenant() || NO_CLINIC_PATHS.some((re) => re.test(req.path))) return next();
   (async () => {
@@ -47,6 +51,18 @@ export const resolveClinic: RequestHandler = (req, res, next) => {
       } catch {
         /* requireAuth answers 401 */
       }
+    }
+    if (req.path === "/auth/login" && req.method === "POST") {
+      // حدس زدن رمز: بعد از ۸ رمز اشتباه برای یک نام کاربری، ۱۵ دقیقه صبر
+      const who = `login:${clientIp(req)}:${toLatinDigits(String(req.body?.username ?? "")).trim().toLowerCase()}`;
+      if (blocked(who, LOGIN_FAILS)) {
+        res.status(429).json({ message: "چند بار رمز اشتباه وارد شد؛ ۱۵ دقیقهٔ دیگر دوباره امتحان کنید" });
+        return;
+      }
+      res.on("finish", () => {
+        if (res.statusCode === 401) record(who, LOGIN_WINDOW);
+        else if (res.statusCode === 200) clear(who);
+      });
     }
     if (tenantId === null && req.path === "/auth/login" && req.method === "POST") {
       const code = toLatinDigits(String(req.body?.clinicCode ?? "")).trim();
@@ -110,6 +126,42 @@ async function welcomeText(): Promise<string> {
   const offer = await getWelcomeOffer();
   return offer.enabled && offer.days > 0 ? offer.text : "";
 }
+
+/**
+ * صفحهٔ ورود: مطب با شمارهٔ موبایل مدیرش یا کد مطب پیدا می‌شود و فهرست افرادش
+ * (نام کاربری و نقش) نشان داده می‌شود تا هر کس روی خودش بزند و فقط رمزش را بنویسد.
+ */
+router.post("/platform/clinic-lookup", async (req, res) => {
+  if (!isMultiTenant()) return void res.status(404).end();
+  if (!allow(`lookup:${clientIp(req)}`, 30, 10 * 60_000)) {
+    res.status(429).json({ message: "تعداد جست‌وجو زیاد بود؛ چند دقیقهٔ دیگر امتحان کنید" });
+    return;
+  }
+  const raw = toLatinDigits(String(req.body?.clinic ?? "")).replace(/[\s-]/g, "");
+  const phone = raw.length >= 10 ? normalizePhone(raw) : null;
+  const tenant = phone ? await getTenantByOwnerPhone(phone) : raw ? await getTenantByCode(raw) : undefined;
+  if (!tenant) {
+    res.status(404).json({ message: "مطبی با این شماره یا کد پیدا نشد" });
+    return;
+  }
+  if (tenant.status !== "active") {
+    res.status(403).json({ message: "حساب این مطب غیرفعال شده است؛ با پشتیبانی تماس بگیرید" });
+    return;
+  }
+  const clinicDb = await getClinicDb(tenant.id);
+  const users = await runWithClinicDb({ db: clinicDb, dbPath: clinicDbPath(tenant.id), tenantId: tenant.id }, () =>
+    db.select({ id: usersTable.id, username: usersTable.username, role: usersTable.role, isActive: usersTable.isActive }).from(usersTable).all(),
+  );
+  const rank = (u: { id: number; role: string }) => (u.id === tenant.owner_user_id ? 0 : u.role === "admin" ? 1 : u.role === "staff" ? 2 : 3);
+  res.json({
+    code: tenant.code,
+    name: tenant.name,
+    users: users
+      .filter((u) => u.isActive)
+      .sort((a, b) => rank(a) - rank(b) || a.id - b.id)
+      .map((u) => ({ username: u.username, role: u.role, owner: u.id === tenant.owner_user_id })),
+  });
+});
 
 router.post("/platform/otp/request", async (req, res) => {
   if (!isMultiTenant()) return void res.status(404).end();

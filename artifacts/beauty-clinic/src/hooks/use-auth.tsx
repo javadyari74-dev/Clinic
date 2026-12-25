@@ -31,7 +31,10 @@ const TOKEN_KEY = "clinic_auth_token";
 
 function parseToken(token: string): AuthUser | null {
   try {
-    const payload = JSON.parse(atob(token.split(".")[1]));
+    // JWT payloads are base64url and UTF-8 (Persian usernames): plain atob fails on "-"/"_" and garbles text
+    const b64 = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    const bin = atob(b64 + "=".repeat((4 - (b64.length % 4)) % 4));
+    const payload = JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))));
     return {
       id: payload.sub,
       username: payload.username,

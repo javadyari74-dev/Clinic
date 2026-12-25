@@ -148,8 +148,8 @@ function UserFormDialog({
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
               <Label>نام کاربری</Label>
-              <Input value={username} onChange={e => setUsername(e.target.value)} placeholder={online ? "مثلاً noor.mona" : "username"} dir="ltr" />
-              {online && <p className="text-[11px] text-muted-foreground">کارمند فقط با همین نام کاربری و رمز وارد می‌شود. نام کاربری در کل سامانه یکتاست؛ بهتر است اول آن نام مطب باشد.</p>}
+              <Input value={username} onChange={e => setUsername(e.target.value)} placeholder={online ? "مثلاً منشی یا دکتر رضایی" : "username"} />
+              {online && <p className="text-[11px] text-muted-foreground">این نام در صفحهٔ ورود، در فهرست افراد مطب نشان داده می‌شود؛ هر کس روی نام خودش می‌زند و فقط رمزش را می‌نویسد.</p>}
             </div>
             <div className="space-y-1">
               <Label>{initial ? "رمز جدید (اختیاری)" : "رمز عبور"}</Label>

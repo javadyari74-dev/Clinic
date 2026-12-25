@@ -617,7 +617,7 @@ describe("free period for new clinics and SMS packs", () => {
     expect((await api("GET", "/inventory", undefined, c.token, preview)).body.map((i: any) => i.name)).toEqual(["سرم"]);
   });
 
-  it("logs in with only username and password; staff usernames are unique across clinics", async () => {
+  it("logs in by picking the clinic, then the person; same staff names in two clinics are fine", async () => {
     const t = await owner();
     const a = await makeClinic(t, "09129990111");
     const b = await makeClinic(t, "09129990222");
@@ -627,32 +627,34 @@ describe("free period for new clinics and SMS packs", () => {
     expect((await api("GET", "/clinic/me", undefined, own.body.token)).body.clinic.id).toBe(a.id);
     expect((await api("POST", "/auth/login", { username: "09129990111", password: "wrong-pass" })).status).toBe(401);
 
-    // clinic A adds a receptionist; clinic B can't take the same username
+    // both clinics can have a «منشی»: each person picks their clinic first, then their name
     expect((await api("PUT", `/platform-admin/tenants/${a.id}`, { planKey: "pro_monthly", extendDays: 30 }, t)).status).toBe(200);
     expect((await api("PUT", `/platform-admin/tenants/${b.id}`, { planKey: "pro_monthly", extendDays: 30 }, t)).status).toBe(200);
-    expect((await api("POST", "/users", { username: "Mona", password: "mona-pass-1", role: "staff", permissions: ["patients"] }, a.token)).status).toBe(201);
-    const clash = await api("POST", "/users", { username: "mona", password: "other-pass-1", role: "staff", permissions: [] }, b.token);
-    expect(clash.status).toBe(409);
-    expect(clash.body.message).toContain("نام کاربری");
-    const staff = await api("POST", "/auth/login", { username: "mona", password: "mona-pass-1" });
-    expect(staff.status).toBe(200);
-    expect((await api("GET", "/clinic/me", undefined, staff.body.token)).body.clinic.id).toBe(a.id);
-    // the clinic code still works too
-    expect((await api("POST", "/auth/login", { clinicCode: b.summary.code, username: "09129990222", password: "clinic-pass-1" })).status).toBe(200);
+    expect((await api("POST", "/users", { username: "منشی", password: "same-pass-1", role: "staff", permissions: ["patients"] }, a.token)).status).toBe(201);
+    expect((await api("POST", "/users", { username: "منشی", password: "same-pass-1", role: "staff", permissions: [] }, b.token)).status).toBe(201);
 
-    // an old clash (same username and password in two clinics) asks for the clinic code
-    const tenants = await import("../src/platform/tenants");
-    const logins = await import("../src/platform/logins");
-    const { usersTable } = await import("@workspace/db");
-    const bcrypt = (await import("bcryptjs")).default;
-    const { db } = await import("@workspace/db");
-    await tenants.withClinic(b.id, async () => {
-      await db.insert(usersTable).values({ username: "mona", password: await bcrypt.hash("mona-pass-1", 4), role: "staff", permissions: "[]", isActive: true });
-    });
-    await logins.refreshTenantLogins(b.id);
-    const twice = await api("POST", "/auth/login", { username: "mona", password: "mona-pass-1" });
+    const look = await api("POST", "/platform/clinic-lookup", { clinic: "۰۹۱۲ ۹۹۹ ۰۱۱۱" });
+    expect(look.status).toBe(200);
+    expect(look.body.code).toBe(a.summary.code);
+    expect(look.body.users.map((u: any) => [u.username, u.owner])).toEqual([["09129990111", true], ["منشی", false]]);
+    expect(JSON.stringify(look.body)).not.toContain("password");
+    expect((await api("POST", "/platform/clinic-lookup", { clinic: b.summary.code })).body.name).toBe(b.summary.name);
+    expect((await api("POST", "/platform/clinic-lookup", { clinic: "09120000000" })).status).toBe(404);
+
+    const inA = await api("POST", "/auth/login", { clinicCode: look.body.code, username: "منشی", password: "same-pass-1" });
+    expect(inA.status).toBe(200);
+    expect((await api("GET", "/clinic/me", undefined, inA.body.token)).body.clinic.id).toBe(a.id);
+    // without the clinic, the same name and password fit two clinics: the code is asked for
+    const twice = await api("POST", "/auth/login", { username: "منشی", password: "same-pass-1" });
     expect(twice.status).toBe(409);
     expect(twice.body.code).toBe("clinic_code_required");
-    expect((await api("POST", "/auth/login", { clinicCode: a.summary.code, username: "mona", password: "mona-pass-1" })).status).toBe(200);
+
+    // guessing passwords stops after 8 wrong tries
+    for (let i = 0; i < 8; i++) {
+      expect((await api("POST", "/auth/login", { clinicCode: a.summary.code, username: "منشی", password: `guess-${i}` })).status).toBe(401);
+    }
+    expect((await api("POST", "/auth/login", { clinicCode: a.summary.code, username: "منشی", password: "same-pass-1" })).status).toBe(429);
+    (await import("../src/platform/throttle")).resetThrottle();
+    expect((await api("POST", "/auth/login", { clinicCode: a.summary.code, username: "منشی", password: "same-pass-1" })).status).toBe(200);
   });
 });

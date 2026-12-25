@@ -256,7 +256,7 @@ export default function Subscription() {
         <Card>
           <CardHeader className="pb-2">
             <CardTitle className="text-base">حساب مطب</CardTitle>
-            <CardDescription>هر کارمند فقط با نام کاربری و رمز خودش وارد می‌شود (از بخش «کاربران» برایش حساب بسازید). کد مطب فقط برای پشتیبانی است.</CardDescription>
+            <CardDescription>هر کارمند حساب خودش را دارد (از بخش «کاربران» بسازید). در صفحهٔ ورود، بار اول موبایل شما یا این کد را می‌زند؛ بعد روی نام خودش می‌زند و فقط رمزش را می‌نویسد.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
             <div className="flex items-center gap-2">

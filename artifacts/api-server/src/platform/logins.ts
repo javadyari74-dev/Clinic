@@ -5,7 +5,6 @@ import bcrypt from "bcryptjs";
 import type { RequestHandler } from "express";
 import { currentTenantId, db, isMultiTenant, usersTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
-import { verifyToken } from "../lib/auth";
 import { logger } from "../lib/logger";
 import { exec, getPlatformSetting, q, setPlatformSetting } from "./store";
 import { getTenant, withClinic } from "./tenants";
@@ -73,8 +72,9 @@ export async function findLoginTenant(username: string, password: string): Promi
 const USER_PATHS = /^\/(users(\/|$)|backup\/(restore|merge)|reset(\/|$))/;
 
 /**
- * Keeps the index right: a new or renamed user must not take a username
- * another clinic uses, and after any change to users the clinic is re-indexed.
+ * Keeps the index right: after any change to users the clinic is re-indexed.
+ * (Usernames only need to be unique inside a clinic: the login page picks the
+ * clinic first; a username-only login that fits two clinics asks for the code.)
  */
 export const loginIndexGuard: RequestHandler = (req, res, next) => {
   if (!isMultiTenant() || req.method === "GET" || !USER_PATHS.test(req.path)) return next();
@@ -83,22 +83,5 @@ export const loginIndexGuard: RequestHandler = (req, res, next) => {
   res.on("finish", () => {
     if (res.statusCode < 400) void refreshTenantLogins(tenantId).catch((err) => logger.warn({ err, tenantId }, "Could not index clinic users"));
   });
-  const username = typeof req.body?.username === "string" ? req.body.username : "";
-  const isUserWrite = (req.method === "POST" && req.path === "/users") || (req.method === "PUT" && /^\/users\/[^/]+$/.test(req.path));
-  let admin = false;
-  try {
-    admin = verifyToken(String(req.headers.authorization ?? "").replace(/^Bearer /, "")).role === "admin";
-  } catch {
-    /* the route answers 401 itself */
-  }
-  if (!isUserWrite || !username.trim() || !admin) return next();
-  usernameTakenElsewhere(username, tenantId)
-    .then((taken) => {
-      if (taken) {
-        res.status(409).json({ message: "این نام کاربری را کاربر دیگری در سامانه گرفته است؛ نام دیگری انتخاب کنید (مثلاً با نام مطب: noor.reception)" });
-        return;
-      }
-      next();
-    })
-    .catch(next);
+  next();
 };

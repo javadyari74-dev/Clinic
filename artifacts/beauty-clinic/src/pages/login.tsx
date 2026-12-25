@@ -7,12 +7,14 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
-import { Sparkles, Eye, EyeOff, Smartphone, Users, Gift } from "lucide-react";
+import { Sparkles, Eye, EyeOff, Smartphone, Users, Gift, Crown, UserRound, Zap, ArrowRight, Building2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const CLINIC_CODE_KEY = "clinic_code";
 /** The login tab this device used last (password login: open on that tab next time) */
 const LOGIN_TAB_KEY = "clinic_login_tab";
+/** The clinic this device logs in to (online version): {code, name} */
+const SAVED_CLINIC_KEY = "clinic_saved";
 
 const toLatinDigits = (s: string) =>
   s.replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
@@ -103,7 +105,7 @@ function PasswordLogin({ withClinicCode }: { withClinicCode: boolean }) {
           type="text"
           value={username}
           onChange={(e) => setUsername(e.target.value)}
-          placeholder={withClinicCode ? "مدیر مطب: شمارهٔ موبایل — کارمند: نام کاربری خودش" : "نام کاربری را وارد کنید"}
+          placeholder={withClinicCode ? "نام کاربری (مدیر مطب: شمارهٔ موبایل)" : "نام کاربری را وارد کنید"}
           required
           autoFocus={!askCode}
           className="text-right"
@@ -118,6 +120,189 @@ function PasswordLogin({ withClinicCode }: { withClinicCode: boolean }) {
         {isLoading ? "در حال ورود..." : "ورود"}
       </Button>
     </form>
+  );
+}
+
+interface ClinicPerson { username: string; role: "admin" | "staff" | "laser_operator"; owner: boolean }
+interface ClinicLookup { code: string; name: string; users: ClinicPerson[] }
+
+function readSavedClinic(): { code: string; name: string } | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(SAVED_CLINIC_KEY) ?? "null");
+    return v && typeof v.code === "string" ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+const ROLE_LABEL: Record<ClinicPerson["role"], string> = { admin: "مدیر", staff: "کارمند", laser_operator: "اپراتور لیزر" };
+
+/**
+ * Online version: the clinic is found once on each device (owner's mobile or clinic code);
+ * then everyone taps their own name and types only their password.
+ * Two clinics can both have a «منشی» — the clinic is picked first.
+ */
+function ClinicPeopleLogin() {
+  const { login, isLoading } = useAuth();
+  const [, setLocation] = useLocation();
+  const [saved, setSaved] = useState(readSavedClinic);
+  const [clinicInput, setClinicInput] = useState("");
+  const [clinic, setClinic] = useState<ClinicLookup | null>(null);
+  const [picked, setPicked] = useState<ClinicPerson | null>(null);
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [typed, setTyped] = useState(false);
+
+  async function lookup(value: string, quiet = false) {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await fetchJson<ClinicLookup>("/api/platform/clinic-lookup", { method: "POST", body: JSON.stringify({ clinic: toLatinDigits(value).trim() }) });
+      setClinic(r);
+      const v = { code: r.code, name: r.name };
+      localStorage.setItem(SAVED_CLINIC_KEY, JSON.stringify(v));
+      localStorage.setItem(CLINIC_CODE_KEY, r.code);
+      setSaved(v);
+      if (r.users.length === 1) setPicked(r.users[0]);
+    } catch (err) {
+      if (quiet && (err as { status?: number }).status === 404) forget();
+      else setError(err instanceof Error ? err.message : "خطا در ارتباط با سرور");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // دستگاهی که قبلاً مطبش را شناخته: فهرست افراد را تازه می‌گیرد
+  useEffect(() => {
+    if (saved && !clinic) void lookup(saved.code, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  function forget() {
+    localStorage.removeItem(SAVED_CLINIC_KEY);
+    setSaved(null);
+    setClinic(null);
+    setPicked(null);
+    setPassword("");
+    setError(null);
+  }
+
+  async function signIn(e: FormEvent) {
+    e.preventDefault();
+    if (!clinic || !picked) return;
+    setError(null);
+    try {
+      await login(picked.username, password, clinic.code);
+      localStorage.setItem(LOGIN_TAB_KEY, "staff");
+      setLocation("/");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "خطا در ورود");
+    }
+  }
+
+  if (typed) {
+    return (
+      <div className="space-y-3">
+        <PasswordLogin withClinicCode />
+        <button type="button" onClick={() => setTyped(false)} className="w-full text-center text-xs text-muted-foreground underline">
+          برگشت به انتخاب از فهرست مطب
+        </button>
+      </div>
+    );
+  }
+
+  // مرحلهٔ ۱: پیدا کردن مطب (فقط بار اول روی هر دستگاه)
+  if (!saved) {
+    return (
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void lookup(clinicInput);
+        }}
+      >
+        <div className="space-y-2">
+          <Label htmlFor="clinic-find">شمارهٔ موبایل مدیر مطب یا کد مطب</Label>
+          <Input id="clinic-find" inputMode="numeric" dir="ltr" className="text-right" value={clinicInput} onChange={(e) => setClinicInput(e.target.value)} placeholder="مثلاً ۰۹۱۲۳۴۵۶۷۸۹" required autoFocus />
+          <p className="text-[11px] text-muted-foreground">فقط بار اول روی این گوشی یا کامپیوتر پرسیده می‌شود.</p>
+        </div>
+        <ErrorLine error={error} />
+        <Button type="submit" className="w-full" disabled={busy}>
+          {busy ? "در حال جست‌وجو..." : "ادامه"}
+        </Button>
+        <button type="button" onClick={() => setTyped(true)} className="w-full text-center text-xs text-muted-foreground underline">
+          نام کاربری‌ام را می‌دانم
+        </button>
+      </form>
+    );
+  }
+
+  const name = clinic?.name ?? saved.name;
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center gap-2 rounded-2xl bg-muted/60 px-3 py-2">
+        <Building2 className="h-4 w-4 shrink-0 text-primary" />
+        <span className="min-w-0 flex-1 truncate text-sm font-bold" data-testid="login-clinic-name">{name}</span>
+        <button type="button" onClick={forget} className="shrink-0 text-xs text-muted-foreground underline">
+          مطب دیگر
+        </button>
+      </div>
+
+      {!picked ? (
+        <div className="space-y-2">
+          <Label>شما کدام هستید؟</Label>
+          {!clinic ? (
+            <div className="flex justify-center py-4">{error ? <ErrorLine error={error} /> : <Spinner className="size-6 text-muted-foreground" />}</div>
+          ) : (
+            <div className="grid grid-cols-2 gap-2" role="list">
+              {clinic.users.map((u) => {
+                const Icon = u.owner || u.role === "admin" ? Crown : u.role === "laser_operator" ? Zap : UserRound;
+                return (
+                  <button
+                    key={u.username}
+                    type="button"
+                    role="listitem"
+                    onClick={() => {
+                      setPicked(u);
+                      setPassword("");
+                      setError(null);
+                    }}
+                    className="flex min-h-16 flex-col items-center justify-center gap-1 rounded-2xl border bg-background px-2 py-2 text-center shadow-sm transition hover:border-primary active:scale-[0.98]"
+                  >
+                    <Icon className="h-5 w-5 text-primary" />
+                    <span className="w-full truncate text-sm font-bold">{u.owner ? "مدیر مطب" : u.username}</span>
+                    <span className="text-[11px] text-muted-foreground">{u.owner ? "صاحب مطب" : ROLE_LABEL[u.role]}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {clinic && clinic.users.length === 0 && <p className="text-sm text-muted-foreground">هنوز کسی برای این مطب تعریف نشده است.</p>}
+        </div>
+      ) : (
+        <form onSubmit={signIn} className="space-y-4">
+          <div className="flex items-center gap-2">
+            {clinic && clinic.users.length > 1 && (
+              <button type="button" onClick={() => setPicked(null)} className="rounded-full p-1 text-muted-foreground hover:bg-muted" aria-label="انتخاب شخص دیگر">
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            )}
+            <span className="text-sm">
+              ورود به‌عنوان <b>{picked.owner ? "مدیر مطب" : picked.username}</b>
+            </span>
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="password">رمز عبور</Label>
+            <PasswordInput value={password} onChange={setPassword} />
+          </div>
+          <ErrorLine error={error} />
+          <Button type="submit" className="w-full" disabled={isLoading}>
+            {isLoading ? "در حال ورود..." : "ورود"}
+          </Button>
+        </form>
+      )}
+    </div>
   );
 }
 
@@ -147,8 +332,11 @@ function OwnerLogin() {
     return () => clearTimeout(t);
   }, [resendIn]);
 
-  const finish = (token: string, clinic?: { code: string }) => {
-    if (clinic?.code) localStorage.setItem(CLINIC_CODE_KEY, clinic.code);
+  const finish = (token: string, clinic?: { code: string; name?: string }) => {
+    if (clinic?.code) {
+      localStorage.setItem(CLINIC_CODE_KEY, clinic.code);
+      localStorage.setItem(SAVED_CLINIC_KEY, JSON.stringify({ code: clinic.code, name: clinic.name ?? "" }));
+    }
     loginWithToken(token);
     setLocation("/");
   };
@@ -378,7 +566,7 @@ export default function Login() {
               <span>{info.data.welcomeText}</span>
             </div>
           )}
-          {tab === "owner" ? <OwnerLogin /> : <PasswordLogin withClinicCode />}
+          {tab === "owner" ? <OwnerLogin /> : <ClinicPeopleLogin />}
         </CardContent>
       </Card>
     </Shell>
