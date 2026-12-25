@@ -25,6 +25,8 @@ export const PLATFORM_SMS_KEYS = {
   sendMode: "sms_send_mode",
   /** Pattern for sign-up/login codes: {0} = the code */
   otpBodyId: "sms_bodyid_otp",
+  /** "1": patterns take the clinic's name as one more variable after the last one */
+  patternClinicVar: "sms_pattern_clinic_var",
 } as const;
 
 /** Pattern codes the platform owner sets once for every clinic (pattern mode). */
@@ -100,7 +102,8 @@ export function installCentralSmsHooks(): void {
       if (tenantId === null) return { quota: 0, used: 0, reason: "مطب مشخص نیست" };
       return smsQuotaStatus(tenantId);
     },
-    async clinicName() {
+    async patternClinicName() {
+      if ((await getPlatformSetting(PLATFORM_SMS_KEYS.patternClinicVar)) !== "1") return null;
       const tenantId = currentTenantId();
       return tenantId === null ? "" : ((await getTenant(tenantId))?.name ?? "").trim();
     },

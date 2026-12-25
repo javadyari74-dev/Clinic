@@ -379,6 +379,14 @@ describe("central SMS panel", () => {
   it("adds the clinic's name as the last variable of shared patterns", async () => {
     const adminToken = (await api("POST", "/platform-admin/login", { username: "owner", password: "very-long-password" })).body.token;
     await api("PUT", "/platform-admin/settings", { smsSendMode: "pattern", patterns: { birthday: "778899" } }, adminToken);
+    const tenantsMod = await import("../src/platform/tenants");
+    const { sendSms: send } = await import("../src/lib/sms");
+    const aId = (await store.q1<{ id: number }>("SELECT id FROM tenants WHERE code = ?", [clinicA.clinic.code]))!.id;
+    // کلید خاموش (پیش‌فرض): پترن‌های قدیمی مالک همان متغیرهای خودشان را می‌گیرند
+    panelCalls.length = 0;
+    await tenantsMod.withClinic(aId, () => send({ to: "09121112222", text: "تولد", eventType: "birthday", pattern: { bodyId: "778899", args: ["مریم"] } }));
+    expect(panelCalls.find((c) => c.endpoint === "BaseServiceNumber")!.body.text).toBe("مریم");
+    await api("PUT", "/platform-admin/settings", { smsPatternClinicVar: true }, adminToken);
     const a = (await store.q1<{ id: number }>("SELECT id FROM tenants WHERE code = ?", [clinicA.clinic.code]))!;
     const central = await import("../src/platform/central-sms");
     await store.exec("UPDATE sms_usage SET sent = 0 WHERE tenant_id = ? AND month = ?", [a.id, central.currentMonth()]);
@@ -394,7 +402,7 @@ describe("central SMS panel", () => {
     panelCalls.length = 0;
     await tenants.withClinic(a.id, () => sendSms({ to: "09121112222", text: "دستی", eventType: "manual", pattern: { bodyId: "111", args: ["الف"] } }));
     expect(panelCalls[0].body.text).toBe("الف");
-    await api("PUT", "/platform-admin/settings", { smsSendMode: "normal", patterns: { birthday: "" } }, adminToken);
+    await api("PUT", "/platform-admin/settings", { smsSendMode: "normal", smsPatternClinicVar: false, patterns: { birthday: "" } }, adminToken);
   });
 
   it("does not let a free clinic send SMS", async () => {

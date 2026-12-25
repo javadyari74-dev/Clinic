@@ -71,6 +71,7 @@ interface PlatformSettings {
   smsHasPassword: boolean;
   smsFrom: string;
   smsSendMode: "normal" | "pattern";
+  smsPatternClinicVar: boolean;
   smsCreditAlertBelow: number;
   smsCreditAlertPhone: string;
   smsCredit: CreditStatus;
@@ -819,6 +820,14 @@ function SettingsTab({ api }: { api: Api }) {
               />
               ارسال خدماتی (پترن)
             </label>
+            <label className="flex items-center gap-2 text-xs">
+              <Switch
+                className="shrink-0"
+                checked={v.smsPatternClinicVar}
+                onCheckedChange={(on) => setDraft((d) => ({ ...d, smsPatternClinicVar: on }))}
+              />
+              نام مطب در پترن
+            </label>
             <Button size="sm" variant="outline" onClick={() => setPatternsOpen(true)}>
               کدهای پترن ({fa(filledPatterns)})
             </Button>
@@ -831,6 +840,7 @@ function SettingsTab({ api }: { api: Api }) {
                 smsUsername: v.smsUsername,
                 smsFrom: v.smsFrom,
                 smsSendMode: v.smsSendMode,
+                smsPatternClinicVar: v.smsPatternClinicVar,
                 ...(draft.smsPassword ? { smsPassword: draft.smsPassword } : {}),
               })
             }
@@ -984,8 +994,8 @@ function PatternsDialog({ open, initial, busy, onClose, onSave }: {
           <DialogTitle>کدهای پترن پنل مرکزی</DialogTitle>
         </DialogHeader>
         <p className="hidden text-xs text-muted-foreground sm:block">
-          متغیرهای هر پترن همان ترتیب نسخهٔ دسکتاپ است (صفحهٔ پیامک ← تنظیمات)، و <b>نام مطب همیشه یک متغیر بعد از آخرین متغیر</b> اضافه می‌شود؛
-          مثلاً تأیید نوبت: {"{0}"} نام، {"{1}"} تاریخ، {"{2}"} ساعت، {"{3}"} نام مطب. «کد ورود» و گزارش‌های مدیر نام مطب ندارند.
+          متغیرهای هر پترن همان ترتیب نسخهٔ دسکتاپ است (صفحهٔ پیامک ← تنظیمات). اگر «نام مطب در پترن» روشن باشد، نام هر مطب یک متغیر بعد از آخرین متغیر
+          اضافه می‌شود (مثلاً تأیید نوبت: {"{0}"} نام، {"{1}"} تاریخ، {"{2}"} ساعت، {"{3}"} نام مطب). «کد ورود» و گزارش‌های مدیر نام مطب ندارند.
           اگر کد ورود خالی باشد، کد با خط عادی (شمارهٔ فرستنده) فرستاده می‌شود.
         </p>
         <div className="grid grid-cols-3 gap-x-2 gap-y-1.5 sm:gap-x-3">

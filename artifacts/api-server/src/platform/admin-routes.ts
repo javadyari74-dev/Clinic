@@ -354,6 +354,7 @@ async function settingsResponse() {
     smsHasPassword: Boolean(await getPlatformSetting(PLATFORM_SMS_KEYS.password)),
     smsFrom: (await getPlatformSetting(PLATFORM_SMS_KEYS.from)) ?? "",
     smsSendMode: (await getPlatformSetting(PLATFORM_SMS_KEYS.sendMode)) === "pattern" ? "pattern" : "normal",
+    smsPatternClinicVar: (await getPlatformSetting(PLATFORM_SMS_KEYS.patternClinicVar)) === "1",
     smsCreditAlertBelow: Number((await getPlatformSetting(CREDIT_KEYS.threshold)) ?? 0) || 0,
     smsCreditAlertPhone: (await getPlatformSetting(CREDIT_KEYS.phone)) ?? "",
     smsCredit: await creditStatus(),
@@ -382,6 +383,7 @@ router.put("/platform-admin/settings", async (req, res) => {
   if (b.smsPassword) await setPlatformSetting(PLATFORM_SMS_KEYS.password, String(b.smsPassword));
   if (b.smsFrom !== undefined) await setPlatformSetting(PLATFORM_SMS_KEYS.from, str(b.smsFrom) || null);
   if (b.smsSendMode !== undefined) await setPlatformSetting(PLATFORM_SMS_KEYS.sendMode, b.smsSendMode === "pattern" ? "pattern" : "normal");
+  if (b.smsPatternClinicVar !== undefined) await setPlatformSetting(PLATFORM_SMS_KEYS.patternClinicVar, b.smsPatternClinicVar ? "1" : null);
   if (b.smsCreditAlertBelow !== undefined) {
     const digits = String(b.smsCreditAlertBelow).replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
     const n = Math.round(Number(digits.replace(/[,٬\s]/g, "")) || 0);
