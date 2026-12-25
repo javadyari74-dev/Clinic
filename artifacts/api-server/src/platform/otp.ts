@@ -2,7 +2,10 @@
 import crypto from "node:crypto";
 import { logger } from "../lib/logger";
 import { sendOtpSms } from "./central-sms";
-import { exec, q1 } from "./store";
+import { exec, q1, setPlatformSetting } from "./store";
+
+/** Last failed attempt to text a code (shown to the platform owner): JSON { at, error } */
+export const OTP_LAST_ERROR_KEY = "otp_last_error";
 
 const CODE_TTL_SEC = 180;
 const RESEND_AFTER_SEC = 60;
@@ -50,6 +53,7 @@ export async function requestOtp(phone: string, ip: string, appName: string): Pr
   if (process.env.NODE_ENV === "test") lastOtpForTests = { phone, code };
 
   const sent = await sendOtpSms(phone, code, appName);
+  await setPlatformSetting(OTP_LAST_ERROR_KEY, sent.ok ? null : JSON.stringify({ at: now, error: sent.error ?? "ارسال ناموفق" })).catch(() => {});
   if (!sent.ok) {
     if (process.env.NODE_ENV !== "production") {
       // Development without an SMS panel: the code is in the server log.

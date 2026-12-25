@@ -9,7 +9,8 @@ import { logger } from "../lib/logger";
 import { SMS_SETTING_KEYS } from "../lib/sms";
 import { OWNER_REPORT_KEYS } from "../lib/owner-report";
 import { FEATURES, FEATURE_KEYS, deletePlan, effectivePlan, getPlan, listPlans, savePlan, type Plan } from "./plans";
-import { CREDIT_KEYS, PLATFORM_SMS_KEYS, checkPanelCredit, creditStatus, platformPanel, smsUsedThisMonth } from "./central-sms";
+import { CREDIT_KEYS, PLATFORM_SMS_KEYS, checkPanelCredit, creditStatus, otpRoute, platformPanel, smsUsedThisMonth } from "./central-sms";
+import { OTP_LAST_ERROR_KEY } from "./otp";
 import { createTenant, getTenant, getTenantByOwnerPhone, withClinic, type TenantRow } from "./tenants";
 import { exec, getPlatformSetting, q, q1, setPlatformSetting } from "./store";
 import { normalizePhone, sendWithPanel } from "../lib/sms";
@@ -175,6 +176,7 @@ router.get("/platform-admin/stats", async (_req, res) => {
     newThisWeek: Number(week?.n ?? 0),
     activeThisWeek: Number(active?.n ?? 0),
     smsCredit: await creditStatus(),
+    otp: await otpStatus(),
   });
 });
 
@@ -331,6 +333,16 @@ const CENTRAL_PATTERN_KEYS: Record<string, string> = {
   ownerPayment: OWNER_REPORT_KEYS.perPaymentBodyId,
 };
 
+async function otpStatus() {
+  let lastError: { at: number; error: string } | null = null;
+  try {
+    lastError = JSON.parse((await getPlatformSetting(OTP_LAST_ERROR_KEY)) ?? "null");
+  } catch {
+    lastError = null;
+  }
+  return { ...(await otpRoute()), lastError };
+}
+
 async function settingsResponse() {
   const patterns: Record<string, string> = {};
   for (const [name, key] of Object.entries(CENTRAL_PATTERN_KEYS)) patterns[name] = (await getPlatformSetting(key)) ?? "";
@@ -345,6 +357,7 @@ async function settingsResponse() {
     smsCreditAlertBelow: Number((await getPlatformSetting(CREDIT_KEYS.threshold)) ?? 0) || 0,
     smsCreditAlertPhone: (await getPlatformSetting(CREDIT_KEYS.phone)) ?? "",
     smsCredit: await creditStatus(),
+    otp: await otpStatus(),
     patterns,
   };
 }

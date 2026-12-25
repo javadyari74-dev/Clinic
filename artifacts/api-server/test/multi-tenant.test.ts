@@ -358,6 +358,24 @@ describe("central SMS panel", () => {
     creditValue = "100000";
   });
 
+  it("tells the owner whether sign-up codes can go out at all", async () => {
+    const adminToken = (await api("POST", "/platform-admin/login", { username: "owner", password: "very-long-password" })).body.token;
+    expect((await api("GET", "/platform-admin/settings", undefined, adminToken)).body.otp.via).toBe("line");
+    await api("PUT", "/platform-admin/settings", { smsFrom: "" }, adminToken);
+    const none = (await api("GET", "/platform-admin/stats", undefined, adminToken)).body.otp;
+    expect(none.via).toBe("none");
+    expect(none.reason).toContain("پترن");
+    // ارسال ناموفق کد ثبت می‌شود تا مالک دلیلش را ببیند
+    await api("POST", "/platform/otp/request", { phone: "09125550000" });
+    const failed = (await api("GET", "/platform-admin/settings", undefined, adminToken)).body.otp;
+    expect(failed.lastError.error).toContain("فرستنده");
+    await api("PUT", "/platform-admin/settings", { patterns: { otp: "445566" } }, adminToken);
+    expect((await api("GET", "/platform-admin/settings", undefined, adminToken)).body.otp.via).toBe("pattern");
+    await api("POST", "/platform/otp/request", { phone: "09125550001" });
+    expect((await api("GET", "/platform-admin/settings", undefined, adminToken)).body.otp.lastError).toBeNull();
+    await api("PUT", "/platform-admin/settings", { smsFrom: "5000123", patterns: { otp: "" } }, adminToken);
+  });
+
   it("does not let a free clinic send SMS", async () => {
     expect((await api("POST", "/sms/send", { message: "سلام", patientIds: [1] }, clinicB.token)).status).toBe(402);
   });

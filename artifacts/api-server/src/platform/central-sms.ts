@@ -116,6 +116,18 @@ export function installCentralSmsHooks(): void {
   });
 }
 
+/**
+ * How sign-up/login codes would go out right now: through the login-code
+ * pattern, the panel's sender line, or not at all (nobody can sign up).
+ */
+export async function otpRoute(): Promise<{ via: "pattern" | "line" | "none"; reason: string | null }> {
+  const panel = await platformPanel();
+  if (!panel) return { via: "none", reason: "نام کاربری و کلید پنل ملی‌پیامک ذخیره نشده است" };
+  if (((await getPlatformSetting(PLATFORM_SMS_KEYS.otpBodyId)) ?? "").trim()) return { via: "pattern", reason: null };
+  if (panel.from) return { via: "line", reason: null };
+  return { via: "none", reason: "نه کد پترن «کد ورود» گذاشته شده و نه شمارهٔ فرستنده" };
+}
+
 /** Sends a sign-up/login code through the platform panel. */
 export async function sendOtpSms(phone: string, code: string, appName: string): Promise<SendSmsResult> {
   const panel = await platformPanel();

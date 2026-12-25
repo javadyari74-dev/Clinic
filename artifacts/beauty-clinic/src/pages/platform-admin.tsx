@@ -74,6 +74,7 @@ interface PlatformSettings {
   smsCreditAlertBelow: number;
   smsCreditAlertPhone: string;
   smsCredit: CreditStatus;
+  otp: OtpStatus;
   patterns: Record<string, string>;
   paymentInfo: string;
 }
@@ -202,7 +203,7 @@ function TenantsTab({ api }: { api: Api }) {
   }, [q]);
   const stats = useQuery({
     queryKey: ["pa", "stats"],
-    queryFn: () => api.call<{ clinics: number; paidClinics: number; newThisWeek: number; activeThisWeek: number; smsCredit?: CreditStatus }>("/stats"),
+    queryFn: () => api.call<{ clinics: number; paidClinics: number; newThisWeek: number; activeThisWeek: number; smsCredit?: CreditStatus; otp?: OtpStatus }>("/stats"),
   });
   const tenants = useQuery({
     queryKey: ["pa", "tenants", search],
@@ -214,6 +215,7 @@ function TenantsTab({ api }: { api: Api }) {
 
   return (
     <div className="flex h-full flex-col gap-3">
+      <OtpWarning otp={stats.data?.otp} />
       <CreditWarning credit={stats.data?.smsCredit} />
       <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
         <Stat label="کل مطب‌ها" value={stats.data?.clinics} />
@@ -607,6 +609,32 @@ const SETTINGS_SECTIONS = [
   { key: "backup", label: "پشتیبان" },
 ] as const;
 
+interface OtpStatus { via: "pattern" | "line" | "none"; reason: string | null; lastError: { at: number; error: string } | null }
+
+/** وضعیت ارسال کد ورود/ثبت‌نام: بدون آن هیچ مطبی نمی‌تواند ثبت‌نام یا وارد شود */
+function OtpWarning({ otp }: { otp?: OtpStatus }) {
+  if (!otp) return null;
+  if (otp.via === "none") {
+    return (
+      <div role="alert" className="flex items-start gap-2 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
+        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+        <span>
+          <b>کد ورود پیامک نمی‌شود؛ هیچ مطبی نمی‌تواند ثبت‌نام یا وارد شود.</b> {otp.reason}. در تنظیمات ← پیامک، کد پترن «کد ورود» یا شمارهٔ فرستنده را بگذارید.
+        </span>
+      </div>
+    );
+  }
+  if (otp.lastError) {
+    return (
+      <div role="alert" className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+        <span>آخرین پیامک کد ورود ({formatShamsiDate(otp.lastError.at, true)}) نرسید: {otp.lastError.error}</span>
+      </div>
+    );
+  }
+  return null;
+}
+
 interface CreditStatus { credit: number | null; checkedAt: number | null; error: string | null; threshold: number; low: boolean; alertedAt: number | null }
 
 const faNum = (n: number) => toPersianDigits(Math.floor(n).toLocaleString("en-US"));
@@ -809,6 +837,12 @@ function SettingsTab({ api }: { api: Api }) {
           >
             ذخیرهٔ پنل
           </Button>
+          <div className={cn("rounded-lg p-2 text-xs", s.otp.via === "none" ? "bg-destructive/10 text-destructive" : "bg-emerald-50 text-emerald-800")}>
+            {s.otp.via === "pattern" && "✓ کد ورود و ثبت‌نام با پترن «کد ورود» فرستاده می‌شود."}
+            {s.otp.via === "line" && "✓ کد ورود با شمارهٔ فرستنده فرستاده می‌شود (به خطوطی که تبلیغات را بسته‌اند ممکن است نرسد؛ پترن «کد ورود» بهتر است)."}
+            {s.otp.via === "none" && `✗ کد ورود فرستاده نمی‌شود و کسی نمی‌تواند ثبت‌نام کند: ${s.otp.reason}.`}
+            {s.otp.lastError && s.otp.via !== "none" && <div className="mt-1 text-amber-800">آخرین خطا ({formatShamsiDate(s.otp.lastError.at, true)}): {s.otp.lastError.error}</div>}
+          </div>
           <CreditCard key={`${s.smsCreditAlertBelow}-${s.smsCreditAlertPhone}`} api={api} s={s} busy={busy} save={save} />
           <div className="flex gap-2 border-t pt-2">
             <Input value={testPhone} onChange={(e) => setTestPhone(e.target.value)} placeholder="شماره برای پیامک آزمایشی" dir="ltr" />
