@@ -29,6 +29,8 @@ import surveysRouter from "./surveys";
 import loyaltyRouter from "./loyalty";
 import purchasesRouter from "./purchases";
 import sectionRouter from "../platform/section-routes";
+import packageRouter from "../platform/package-routes";
+import { clinicBookingRouter } from "../platform/booking-routes";
 import { isMultiTenant } from "@workspace/db";
 
 const router: IRouter = Router();
@@ -147,6 +149,17 @@ export const routeAccessRules: Rule[] = [
   { pattern: "/commissions", methods: [...READ, "POST"], check: any("commissions", "payments") },
   { pattern: "/commissions", check: any("commissions") },
 
+  // ── پکیج جلسات (نسخهٔ آنلاین): فروش از صندوق، استفاده از پروندهٔ مراجع و نوبت‌ها ──
+  { pattern: "/packages", methods: READ, check: any("payments", "patients", "appointments") },
+  { pattern: "/packages", check: any("payments") },
+  { pattern: "/patient-packages/:/uses/:", methods: ["DELETE"], check: any("payments") },
+  { pattern: "/patient-packages/:/use", check: any("payments", "patients", "appointments") },
+  { pattern: "/patient-packages", methods: READ, check: any("payments", "patients", "appointments") },
+  { pattern: "/patient-packages", check: any("payments") },
+  // ── رزرو آنلاین ──
+  { pattern: "/online-booking/recent", methods: READ, check: any("appointments") },
+  { pattern: "/online-booking", check: requireAdmin },
+
   // ── یادآوری‌ها ──
   { pattern: "/reminders", methods: READ, check: any("reminders", "dashboard", "patients", "payments") },
   { pattern: "/reminders", methods: ["POST"], check: any("reminders", "patients", "payments") },
@@ -194,6 +207,10 @@ router.use(surveysRouter);
 router.use(loyaltyRouter);
 router.use(purchasesRouter);
 // نسخهٔ آنلاین: بخش‌های دلخواهی که مدیر سامانه ساخته (دسترسی هر بخش داخل خود مسیرها بررسی می‌شود)
-if (isMultiTenant()) router.use(sectionRouter);
+if (isMultiTenant()) {
+  router.use(sectionRouter);
+  router.use(packageRouter);
+  router.use(clinicBookingRouter);
+}
 
 export default router;

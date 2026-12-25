@@ -67,6 +67,7 @@ beforeAll(async () => {
   app.use("/api", resolveClinic);
   app.use("/api", platformRouter);
   app.use("/api", (await import("../src/platform/form-routes")).default);
+  app.use("/api", (await import("../src/platform/booking-routes")).publicBookingRouter);
   app.use("/api", (await import("../src/platform/extras-routes")).default);
   app.use("/api", admin.default);
   app.use("/api", router);
@@ -636,6 +637,88 @@ describe("online patient forms and clinic-built sections", () => {
     // بدون امکان «ساخت بخش» در اشتراک بسته است
     await api("PUT", `/platform-admin/tenants/${tenantId}`, { planKey: "free" }, admin);
     expect((await api("GET", "/clinic-sections", undefined, clinic.token)).status).toBe(402);
+    await api("PUT", `/platform-admin/tenants/${tenantId}`, { planKey: "pro_monthly", extendDays: 30 }, admin);
+  });
+});
+
+describe("session packages and online booking", () => {
+  let serviceId: number;
+  it("sells a prepaid package through صندوق and counts sessions", async () => {
+    serviceId = (await api("POST", "/services", { name: "لیزر صورت", price: 1_000_000, durationMinutes: 30 }, clinic.token)).body.id;
+    expect(serviceId).toBeGreaterThan(0);
+    expect((await api("POST", "/packages", { name: "x", serviceId, sessions: 6, price: 1 }, clinic.token)).status).toBe(400);
+    const pkg = await api("POST", "/packages", { name: "۶ جلسه لیزر صورت", serviceId, sessions: "۳", price: "4,500,000", validDays: 90 }, clinic.token);
+    expect(pkg.status).toBe(201);
+    expect(pkg.body).toMatchObject({ sessions: 3, price: 4_500_000 });
+
+    const sold = await api("POST", "/patient-packages", { patientId, packageId: pkg.body.id, amount: 3_000_000, method: "card" }, clinic.token);
+    expect(sold.status).toBe(201);
+    expect(sold.body).toMatchObject({ remaining: 3, paid: 3_000_000, debt: 1_500_000, active: true });
+    expect(sold.body.expiresAt).toBeGreaterThan(Date.now() / 1000 + 89 * 86400);
+    const pays = (await api("GET", "/payments?limit=100", undefined, clinic.token)).body;
+    const list = Array.isArray(pays) ? pays : pays.data;
+    expect(list.some((x: any) => x.amount === 3_000_000 && String(x.serviceName ?? "").includes("فروش پکیج"))).toBe(true);
+
+    const id = sold.body.id;
+    for (let i = 0; i < 3; i++) expect((await api("POST", `/patient-packages/${id}/use`, { note: `جلسه ${i + 1}` }, clinic.token)).status).toBe(201);
+    const over = await api("POST", `/patient-packages/${id}/use`, {}, clinic.token);
+    expect(over.status).toBe(400);
+    let mine = (await api("GET", `/patient-packages?patientId=${patientId}`, undefined, clinic.token)).body;
+    expect(mine[0]).toMatchObject({ used: 3, remaining: 0, active: false });
+    expect(mine[0].uses).toHaveLength(3);
+    expect((await api("DELETE", `/patient-packages/${id}/uses/${mine[0].uses[0].id}`, undefined, clinic.token)).status).toBe(204);
+    mine = (await api("GET", `/patient-packages?patientId=${patientId}&active=1`, undefined, clinic.token)).body;
+    expect(mine[0]).toMatchObject({ used: 2, remaining: 1 });
+    expect((await api("GET", "/packages", undefined, clinic.token)).body[0].sold).toBe(1);
+  });
+
+  it("lets patients book a free time with an SMS code", async () => {
+    const code = clinic.clinic.code;
+    expect((await api("GET", `/platform/booking/${code}`)).status).toBe(404); // هنوز روشن نشده
+    const days = [0, 1, 2, 3, 4, 5, 6];
+    const saved = await api("PUT", "/online-booking/settings", { enabled: true, serviceIds: [serviceId, 99999], days, start: "09:00", end: "11:00", slotMinutes: 30, capacity: 1, minNoticeHours: 0 }, clinic.token);
+    expect(saved.status).toBe(200);
+    expect(saved.body.settings.serviceIds).toEqual([serviceId, 99999]);
+    const set = await api("GET", "/online-booking/settings?origin=https://clinic.example", undefined, clinic.token);
+    expect(set.body.url).toBe(`https://clinic.example/b/${code}`);
+
+    const info = await api("GET", `/platform/booking/${code}`);
+    expect(info.status).toBe(200);
+    expect(info.body.services.map((s: any) => s.id)).toEqual([serviceId]);
+    expect(info.body.dates).toContain(await tomorrowTehran());
+    const date = info.body.dates[3]; // روزی که آزمون‌های دیگر نوبتی در آن نگذاشته‌اند
+    const slots = (await api("GET", `/platform/booking/${code}/slots?serviceId=${serviceId}&date=${date}`)).body.slots;
+    expect(slots).toEqual(["09:00", "09:30", "10:00", "10:30"]);
+
+    const phone = "09127778899";
+    await store.exec("DELETE FROM otp_codes WHERE phone = ?", [phone]);
+    expect((await api("POST", `/platform/booking/${code}/otp`, { phone: "۰۹۱۲۷۷۷۸۸۹۹" })).status).toBe(200);
+    const sms = otp.lastOtpForTests!.code;
+    expect((await api("POST", `/platform/booking/${code}/verify`, { phone, code: "00000" })).status).toBe(400);
+    const v = await api("POST", `/platform/booking/${code}/verify`, { phone, code: sms });
+    expect(v.status).toBe(200);
+    expect(v.body.name).toBe("");
+    // توکن رزرو، توکن ورود نیست
+    expect((await api("GET", "/patients", undefined, v.body.token)).status).toBe(401);
+    expect((await api("POST", `/platform/booking/${code}`, { token: "bad", name: "نگار احمدی", serviceId, date, time: "09:30" })).status).toBe(401);
+    const booked = await api("POST", `/platform/booking/${code}`, { token: v.body.token, name: "نگار احمدی", serviceId, date, time: "09:30" });
+    expect(booked.status).toBe(201);
+    expect(booked.body.patientName).toBe("نگار احمدی");
+    // همان زمان دیگر آزاد نیست
+    expect((await api("POST", `/platform/booking/${code}`, { token: v.body.token, name: "نگار احمدی", serviceId, date, time: "09:30" })).status).toBe(409);
+    expect((await api("GET", `/platform/booking/${code}/slots?serviceId=${serviceId}&date=${date}`)).body.slots).toEqual(["09:00", "10:00", "10:30"]);
+
+    const pts = (await api("GET", "/patients?search=09127778899", undefined, clinic.token)).body;
+    const pt = (Array.isArray(pts) ? pts : pts.data).find((x: any) => x.phone === phone);
+    expect(pt.name).toBe("نگار احمدی");
+    expect(Number(pt.fileNumber)).toBeGreaterThan(0);
+    const recent = (await api("GET", "/online-booking/recent", undefined, clinic.token)).body;
+    expect(recent[0]).toMatchObject({ patientName: "نگار احمدی", serviceName: "لیزر صورت", status: "scheduled" });
+
+    // بدون امکان در اشتراک بسته است
+    await api("PUT", `/platform-admin/tenants/${tenantId}`, { planKey: "free" }, admin);
+    expect((await api("GET", `/platform/booking/${code}`)).status).toBe(404);
+    expect((await api("GET", "/packages", undefined, clinic.token)).status).toBe(402);
     await api("PUT", `/platform-admin/tenants/${tenantId}`, { planKey: "pro_monthly", extendDays: 30 }, admin);
   });
 });

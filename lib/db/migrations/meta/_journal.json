@@ -225,6 +225,13 @@
       "when": 1792300000000,
       "tag": "0031_custom_records_workflow",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "6",
+      "when": 1792400000000,
+      "tag": "0032_business_panels",
+      "breakpoints": true
     }
   ]
 }

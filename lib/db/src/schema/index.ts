@@ -29,3 +29,4 @@ export * from "./scheduled-sms";
 export * from "./service-price-history";
 export * from "./purchases";
 export * from "./custom-records";
+export * from "./business-panels";

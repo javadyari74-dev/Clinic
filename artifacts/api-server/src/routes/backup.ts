@@ -33,6 +33,15 @@ import {
   purchasesTable,
   purchaseProductsTable,
   customRecordsTable,
+  packagesTable,
+  patientPackagesTable,
+  packageUsesTable,
+  staffAttendanceTable,
+  staffPayTable,
+  staffAdvancesTable,
+  payrollPaymentsTable,
+  leadsTable,
+  smsCampaignsTable,
   isMultiTenant,
 } from "@workspace/db";
 import { timingSafeEqual } from "node:crypto";
@@ -86,9 +95,20 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 // keep: در بازیابی، بخش‌های مستقلی (خریدها) که فایل پشتیبان ندارد پاک نمی‌شوند.
 async function wipeClinicData(
   tx: Tx,
-  keep: { purchases?: boolean; purchaseProducts?: boolean; customRecords?: boolean } = {},
+  keep: { purchases?: boolean; purchaseProducts?: boolean; customRecords?: boolean; panels?: boolean } = {},
 ): Promise<void> {
   if (!keep.customRecords) await tx.delete(customRecordsTable);
+  if (!keep.panels) {
+    await tx.delete(packagesTable);
+    await tx.delete(patientPackagesTable);
+    await tx.delete(packageUsesTable);
+    await tx.delete(staffAttendanceTable);
+    await tx.delete(staffPayTable);
+    await tx.delete(staffAdvancesTable);
+    await tx.delete(payrollPaymentsTable);
+    await tx.delete(leadsTable);
+    await tx.delete(smsCampaignsTable);
+  }
   await tx.delete(loyaltyTransactionsTable);
   await tx.delete(loyaltyMembersTable);
   await tx.delete(surveysTable);
@@ -216,6 +236,7 @@ router.post("/backup/restore", async (req, res): Promise<void> => {
         purchases: !Array.isArray(data.purchases),
         purchaseProducts: !Array.isArray(data.purchaseProducts),
         customRecords: !Array.isArray(data.customRecords),
+        panels: !Array.isArray(data.patientPackages),
       });
       if (hasLaserData) await wipeLaserData(tx);
       // پیامک‌های زمان‌بندی‌شده (scheduled_sms) پاک نمی‌شوند: کلیدشان به شناسهٔ نوبت/مراجع اشاره
@@ -250,6 +271,15 @@ router.post("/backup/restore", async (req, res): Promise<void> => {
       if (Array.isArray(data.purchases)) await restoreRows(tx, purchasesTable, data.purchases);
       if (Array.isArray(data.purchaseProducts)) await restoreRows(tx, purchaseProductsTable, data.purchaseProducts);
       if (Array.isArray(data.customRecords)) await restoreRows(tx, customRecordsTable, data.customRecords);
+      if (Array.isArray(data.packages)) await restoreRows(tx, packagesTable, data.packages);
+      if (Array.isArray(data.patientPackages)) await restoreRows(tx, patientPackagesTable, data.patientPackages);
+      if (Array.isArray(data.packageUses)) await restoreRows(tx, packageUsesTable, data.packageUses);
+      if (Array.isArray(data.staffAttendance)) await restoreRows(tx, staffAttendanceTable, data.staffAttendance);
+      if (Array.isArray(data.staffPay)) await restoreRows(tx, staffPayTable, data.staffPay);
+      if (Array.isArray(data.staffAdvances)) await restoreRows(tx, staffAdvancesTable, data.staffAdvances);
+      if (Array.isArray(data.payrollPayments)) await restoreRows(tx, payrollPaymentsTable, data.payrollPayments);
+      if (Array.isArray(data.leads)) await restoreRows(tx, leadsTable, data.leads);
+      if (Array.isArray(data.smsCampaigns)) await restoreRows(tx, smsCampaignsTable, data.smsCampaigns);
       await restoreRows(tx, smsLogTable, data.smsLog);
       await restoreRows(tx, loyaltyTransactionsTable, data.loyaltyTransactions);
       await restoreRows(tx, loyaltyMembersTable, data.loyaltyMembers);

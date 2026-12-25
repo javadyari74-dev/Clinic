@@ -45,7 +45,10 @@ const ActivityLog = lazy(pageLoaders.activityLog);
 const Subscription = lazy(pageLoaders.subscription);
 const PlatformAdmin = lazy(pageLoaders.platformAdmin);
 const PublicForm = lazy(() => import("@/pages/public-form"));
+const PublicBooking = lazy(() => import("@/pages/public-booking"));
 const ClinicSections = lazy(pageLoaders.clinicSections);
+const Packages = lazy(pageLoaders.packages);
+const OnlineBooking = lazy(pageLoaders.onlineBooking);
 const CustomSection = lazy(pageLoaders.customSection);
 
 function PageFallback() {
@@ -105,10 +108,13 @@ function useFirstAllowedPath(): string | null {
 function Protected({
   permission,
   adminOnly,
+  feature: needs,
   children,
 }: {
   permission?: Permission;
   adminOnly?: boolean;
+  /** Plan feature the page needs when it isn't its permission's (online version) */
+  feature?: string;
   children: ReactNode;
 }) {
   const { user, hasPermission } = useAuth();
@@ -120,7 +126,7 @@ function Protected({
     hasPermission,
   );
   // نسخهٔ آنلاین: بخشی که در اشتراک مطب نیست
-  const feature = permission ? PERMISSION_FEATURE[permission] : undefined;
+  const feature = needs ?? (permission ? PERMISSION_FEATURE[permission] : undefined);
   if (allowed && feature && isLocked(feature)) return <LockedFeature feature={feature} />;
   if (allowed) return <>{children}</>;
   if (fallback) return <Redirect to={fallback} />;
@@ -157,11 +163,12 @@ function Router() {
   }, [user]);
 
   // فرم آنلاین بیمار: بدون ورود
-  if (location.startsWith("/f/")) {
+  if (location.startsWith("/f/") || location.startsWith("/b/")) {
     return (
       <Suspense fallback={<PageFallback />}>
         <Switch>
           <Route path="/f/:token" component={PublicForm} />
+          <Route path="/b/:code" component={PublicBooking} />
         </Switch>
       </Suspense>
     );
@@ -297,8 +304,18 @@ function Router() {
                 <Users />
               </Protected>
             </Route>
+            <Route path="/packages">
+              <Protected permission="payments" feature="packages">
+                <Packages />
+              </Protected>
+            </Route>
+            <Route path="/online-booking">
+              <Protected adminOnly feature="online_booking">
+                <OnlineBooking />
+              </Protected>
+            </Route>
             <Route path="/my-sections">
-              <Protected adminOnly>
+              <Protected adminOnly feature="section_builder">
                 <ClinicSections />
               </Protected>
             </Route>

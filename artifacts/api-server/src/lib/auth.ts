@@ -31,6 +31,22 @@ export function verifyToken(token: string): JwtPayload {
   return jwt.verify(token, EFFECTIVE_SECRET) as unknown as JwtPayload;
 }
 
+/**
+ * Short tokens for one purpose (e.g. a patient who confirmed their phone for online booking).
+ * Signed with a key of their own, so they can never pass as a sign-in token.
+ */
+export function signScoped(scope: string, payload: Record<string, unknown>, ttlSec: number): string {
+  return jwt.sign(payload, `${EFFECTIVE_SECRET}:${scope}`, { expiresIn: ttlSec });
+}
+
+export function verifyScoped<T>(scope: string, token: string): T | null {
+  try {
+    return jwt.verify(token, `${EFFECTIVE_SECRET}:${scope}`) as T;
+  } catch {
+    return null;
+  }
+}
+
 declare global {
   namespace Express {
     interface Request {

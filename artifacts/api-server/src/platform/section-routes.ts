@@ -37,6 +37,7 @@ import {
 import { FORM_LINK_DAYS, createFormLink, publicBaseUrl, publicFields } from "./forms";
 import { getTenant } from "./tenants";
 import { recordSmsVars } from "./section-reminders";
+import { hiddenService } from "../lib/hidden-service";
 
 const router: IRouter = Router();
 
@@ -157,14 +158,7 @@ function soldProducts(section: CustomSection, data: Record<string, unknown>): Pr
 }
 
 const SALE_SERVICE = "فروش محصول";
-/** Payments need an appointment with a service; product sales use a hidden «فروش محصول» service. */
-async function saleService(): Promise<{ id: number; name: string }> {
-  const found = await db.select({ id: servicesTable.id, name: servicesTable.name }).from(servicesTable).where(eq(servicesTable.name, SALE_SERVICE)).get();
-  if (found) return found;
-  const [row] = await db.insert(servicesTable).values({ name: SALE_SERVICE, category: "فروش", price: 0, isActive: false, description: "برای فروش محصول از بخش‌های ویژه" })
-    .returning({ id: servicesTable.id, name: servicesTable.name });
-  return row;
-}
+const saleService = () => hiddenService(SALE_SERVICE, "فروش", "برای فروش محصول از بخش‌های ویژه");
 type LinkedPayment = {
   amount: number; method: string; paymentId: number; appointmentId: number; paidAt: number;
   paymentIds?: number[]; appointmentIds?: number[];
@@ -217,7 +211,7 @@ async function applyStock(oldItems: Product[], newItems: Product[]): Promise<voi
   });
 }
 
-async function newAppointment(values: {
+export async function newAppointment(values: {
   patientId: number; serviceId: number; staffId: number | null; scheduledAt: number; price: number | null; notes: string;
 }) {
   const appointmentCode = await generateUniqueAppointmentCode();

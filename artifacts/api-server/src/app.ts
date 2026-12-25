@@ -9,6 +9,7 @@ import platformRouter, { resolveClinic } from "./platform/routes";
 import platformAdminRouter from "./platform/admin-routes";
 import platformExtrasRouter from "./platform/extras-routes";
 import publicFormRouter from "./platform/form-routes";
+import { publicBookingRouter } from "./platform/booking-routes";
 
 const app: Express = express();
 
@@ -53,6 +54,7 @@ app.use("/api", resolveClinic);
 app.use("/api", platformRouter);
 if (isMultiTenant()) {
   app.use("/api", publicFormRouter);
+  app.use("/api", publicBookingRouter);
   app.use("/api", platformExtrasRouter);
   app.use("/api", platformAdminRouter);
 }

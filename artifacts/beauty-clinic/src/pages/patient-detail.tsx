@@ -15,6 +15,7 @@ import {
 import { PatientFinancialSummary } from "@/components/patient-financial-summary";
 import { PatientRemindersCard } from "@/components/patient-reminders-card";
 import { PatientSectionsCard } from "@/components/patient-sections-card";
+import { PatientPackagesCard } from "@/components/patient-packages-card";
 import { LoyaltyTierBadge, loyaltyTierLabel } from "@/components/loyalty-tier-badge";
 import { useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -762,6 +763,7 @@ export default function PatientDetail() {
 
       {/* یادآوری‌های مراجع */}
       {/* بخش‌های ویژه (نسخهٔ آنلاین) */}
+      <PatientPackagesCard patientId={id} />
       <PatientSectionsCard patientId={id} />
 
       <PatientRemindersCard

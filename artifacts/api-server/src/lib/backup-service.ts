@@ -36,6 +36,15 @@ import {
   purchasesTable,
   purchaseProductsTable,
   customRecordsTable,
+  packagesTable,
+  patientPackagesTable,
+  packageUsesTable,
+  staffAttendanceTable,
+  staffPayTable,
+  staffAdvancesTable,
+  payrollPaymentsTable,
+  leadsTable,
+  smsCampaignsTable,
   DATA_FIX_KEY_PREFIX,
   ONE_TIME_DATA_FIX_KEYS,
   runPendingDataFixes,
@@ -57,7 +66,8 @@ import {
 // نسخه ۷: خریدها (purchases).
 // نسخه ۸: محصولات ذخیره‌شدهٔ خرید (purchaseProducts).
 // نسخه ۹: رکوردهای بخش‌های دلخواه (customRecords، نسخهٔ آنلاین).
-export const BACKUP_VERSION = 9;
+// نسخه ۱۰: پکیج جلسات، حضور و غیاب و حقوق، مشتریان بالقوه و کمپین‌های پیامکی (نسخهٔ آنلاین).
+export const BACKUP_VERSION = 10;
 
 const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -193,6 +203,15 @@ export async function buildBackupData(): Promise<{
     purchases,
     purchaseProducts,
     customRecords,
+    packages,
+    patientPackages,
+    packageUses,
+    staffAttendance,
+    staffPay,
+    staffAdvances,
+    payrollPayments,
+    leads,
+    smsCampaigns,
   ] = await Promise.all([
     db.select().from(patientsTable),
     db.select().from(servicesTable),
@@ -225,6 +244,15 @@ export async function buildBackupData(): Promise<{
     db.select().from(purchasesTable),
     db.select().from(purchaseProductsTable),
     db.select().from(customRecordsTable),
+    db.select().from(packagesTable),
+    db.select().from(patientPackagesTable),
+    db.select().from(packageUsesTable),
+    db.select().from(staffAttendanceTable),
+    db.select().from(staffPayTable),
+    db.select().from(staffAdvancesTable),
+    db.select().from(payrollPaymentsTable),
+    db.select().from(leadsTable),
+    db.select().from(smsCampaignsTable),
   ]);
 
   return {
@@ -265,6 +293,15 @@ export async function buildBackupData(): Promise<{
       purchases,
       purchaseProducts,
       customRecords,
+      packages,
+      patientPackages,
+      packageUses,
+      staffAttendance,
+      staffPay,
+      staffAdvances,
+      payrollPayments,
+      leads,
+      smsCampaigns,
     },
   };
 }
@@ -554,6 +591,16 @@ const LASER_KEYS = ["laserClients", "laserServices", "laserAppointments", "laser
 // بازیابی کامل (restore) این بخش‌ها را پوشش می‌دهد.
 const MERGE_IGNORED_KEYS = [
   "smsLog",
+  // بخش‌های نسخهٔ ۱۰ (پکیج، حقوق، مشتریان بالقوه، کمپین) فقط در بازیابی کامل برمی‌گردند
+  "packages",
+  "patientPackages",
+  "packageUses",
+  "staffAttendance",
+  "staffPay",
+  "staffAdvances",
+  "payrollPayments",
+  "leads",
+  "smsCampaigns",
   // اعضای باشگاه uuid ندارند؛ پس از ادغام، عضویت از روی پرداخت‌ها خودکار ساخته می‌شود
   "loyaltyMembers",
   "laserSettings",

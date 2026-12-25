@@ -78,6 +78,12 @@ export const FEATURE_LABELS: Record<string, string> = {
   loyalty: "باشگاه مشتریان",
   surveys: "نظرسنجی",
   multi_user: "چند کاربر",
+  section_builder: "ساخت بخش ویژه توسط مطب",
+  online_booking: "رزرو آنلاین نوبت",
+  packages: "پکیج جلسات",
+  payroll: "حضور و غیاب و حقوق",
+  leads: "مشتریان بالقوه",
+  campaigns: "پیامک هدفمند",
 };
 
 export async function fetchJson<T>(path: string, init?: RequestInit & { token?: string | null }): Promise<T> {

@@ -31,7 +31,7 @@ import {
   Lock,
   Crown,
   X,
-  Megaphone, Blocks } from "lucide-react";
+  Megaphone, Blocks, Package, CalendarCheck2 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { customFetch } from "@workspace/api-client-react";
 import { cn } from "@/lib/utils";
@@ -97,7 +97,9 @@ export const navItems: NavItem[] = [
   { href: "/services", label: "خدمات", icon: Scissors, group: "services", permission: "services" },
   { href: "/discounts", label: "تخفیفات", icon: Percent, group: "services", permission: "discounts" },
   { href: "/inventory", label: "انبار", icon: Box, group: "services", permission: "inventory" },
+  { href: "/packages", label: "پکیج جلسات", icon: Package, group: "services", permission: "payments", onlineOnly: true, feature: "packages" },
   { href: "/reminders", label: "یادآوری‌ها", icon: BellRing, group: "clients", permission: "reminders" },
+  { href: "/online-booking", label: "رزرو آنلاین", icon: CalendarCheck2, group: "clients", adminOnly: true, onlineOnly: true, feature: "online_booking" },
   { href: "/sms", label: "پنل پیامکی", icon: MessageSquare, group: "clients", permission: "sms" },
   { href: "/loyalty", label: "باشگاه مشتریان", icon: Gift, group: "clients", permission: "loyalty" },
   { href: "/surveys", label: "نظرسنجی‌ها", icon: Star, group: "clients", permission: "surveys" },
