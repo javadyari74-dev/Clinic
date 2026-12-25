@@ -100,6 +100,10 @@ export function installCentralSmsHooks(): void {
       if (tenantId === null) return { quota: 0, used: 0, reason: "مطب مشخص نیست" };
       return smsQuotaStatus(tenantId);
     },
+    async clinicName() {
+      const tenantId = currentTenantId();
+      return tenantId === null ? "" : ((await getTenant(tenantId))?.name ?? "").trim();
+    },
     async patternCode(key) {
       return ((await getPlatformSetting(key)) ?? "").trim();
     },

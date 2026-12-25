@@ -376,6 +376,27 @@ describe("central SMS panel", () => {
     await api("PUT", "/platform-admin/settings", { smsFrom: "5000123", patterns: { otp: "" } }, adminToken);
   });
 
+  it("adds the clinic's name as the last variable of shared patterns", async () => {
+    const adminToken = (await api("POST", "/platform-admin/login", { username: "owner", password: "very-long-password" })).body.token;
+    await api("PUT", "/platform-admin/settings", { smsSendMode: "pattern", patterns: { birthday: "778899" } }, adminToken);
+    const a = (await store.q1<{ id: number }>("SELECT id FROM tenants WHERE code = ?", [clinicA.clinic.code]))!;
+    const central = await import("../src/platform/central-sms");
+    await store.exec("UPDATE sms_usage SET sent = 0 WHERE tenant_id = ? AND month = ?", [a.id, central.currentMonth()]);
+    const tenants = await import("../src/platform/tenants");
+    const { sendSms } = await import("../src/lib/sms");
+    panelCalls.length = 0;
+    const r = await tenants.withClinic(a.id, () => sendSms({ to: "09121112222", text: "تولدت مبارک", eventType: "birthday", pattern: { bodyId: "778899", args: ["مریم"] } }));
+    expect(r.ok).toBe(true);
+    const call = panelCalls.find((c) => c.endpoint === "BaseServiceNumber")!;
+    expect(call.body.bodyId).toBe(778899);
+    expect(call.body.text).toBe(`مریم;${clinicA.clinic.name}`);
+    // پیامک دستی: متغیرها همان است که کاربر داده
+    panelCalls.length = 0;
+    await tenants.withClinic(a.id, () => sendSms({ to: "09121112222", text: "دستی", eventType: "manual", pattern: { bodyId: "111", args: ["الف"] } }));
+    expect(panelCalls[0].body.text).toBe("الف");
+    await api("PUT", "/platform-admin/settings", { smsSendMode: "normal", patterns: { birthday: "" } }, adminToken);
+  });
+
   it("does not let a free clinic send SMS", async () => {
     expect((await api("POST", "/sms/send", { message: "سلام", patientIds: [1] }, clinicB.token)).status).toBe(402);
   });

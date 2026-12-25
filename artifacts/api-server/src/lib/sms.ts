@@ -246,7 +246,13 @@ export interface SmsPlatformHooks {
   patternCode(key: string): Promise<string>;
   /** This month's quota of the current clinic. */
   quotaStatus(): Promise<{ quota: number; used: number; reason?: string }>;
+  /** Name of the current clinic: added as the last variable of shared patterns. */
+  clinicName(): Promise<string>;
 }
+
+// پترن‌های پنل مرکزی بین همهٔ مطب‌ها مشترک‌اند؛ نام مطب آخرین متغیر هر پیامک خودکار به بیمار است.
+// پیامک دستی (متغیرها را کاربر می‌دهد) و گزارش مدیر (برای خود مطب) جدا هستند.
+const NO_CLINIC_VAR: ReadonlySet<SendSmsInput["eventType"]> = new Set(["manual", "owner_report"]);
 
 let platformHooks: SmsPlatformHooks | null = null;
 
@@ -536,6 +542,9 @@ export async function sendSms(input: SendSmsInput): Promise<SendSmsResult> {
       error = refusal;
     } else {
       const settings = await getSmsSettings();
+      if (input.pattern && platformHooks && !NO_CLINIC_VAR.has(input.eventType)) {
+        input = { ...input, pattern: { ...input.pattern, args: [...input.pattern.args, (await platformHooks.clinicName()) || "مطب"] } };
+      }
       if (input.pattern) {
         // ── ارسال خدماتی با پترن ──
         if (!settings.username || !settings.password) {
