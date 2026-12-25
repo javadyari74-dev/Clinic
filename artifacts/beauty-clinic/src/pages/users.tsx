@@ -41,6 +41,28 @@ const ALL_PERMISSIONS: { key: Permission; label: string }[] = [
   { key: "backup", label: "پشتیبان‌گیری" },
 ];
 
+/** Ready-made access for common jobs; the boxes stay editable after picking one. */
+const ROLE_TEMPLATES: { key: string; label: string; hint: string; permissions: Permission[] }[] = [
+  {
+    key: "secretary",
+    label: "منشی",
+    hint: "پذیرش، نوبت‌دهی، صندوق و پیامک؛ بدون حسابداری، گزارش مالی، انبار و پشتیبان",
+    permissions: ["dashboard", "patients", "appointments", "payments", "reminders", "sms", "discounts", "loyalty", "surveys"],
+  },
+  {
+    key: "doctor",
+    label: "پزشک",
+    hint: "پرونده و نوبت مراجعین، خدمات و لیزر؛ بدون هیچ مبلغ مالی (داشبورد درآمد، صندوق، گزارش‌ها، حسابداری)",
+    permissions: ["patients", "appointments", "services", "laser", "reminders", "surveys"],
+  },
+  {
+    key: "accountant",
+    label: "حسابدار",
+    hint: "صندوق، حسابداری، گزارش‌ها، کمیسیون، خرید و انبار",
+    permissions: ["dashboard", "payments", "accounting", "reports", "commissions", "purchases", "inventory"],
+  },
+];
+
 interface UserRecord {
   id: number;
   username: string;
@@ -170,6 +192,23 @@ function UserFormDialog({
                   <span className="text-muted-foreground">|</span>
                   <button type="button" onClick={clearAll} className="text-xs text-muted-foreground hover:underline">هیچکدام</button>
                 </div>
+              </div>
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-xs text-muted-foreground">قالب آماده:</span>
+                  {ROLE_TEMPLATES.map((t) => {
+                    const on = t.permissions.length === permissions.length && t.permissions.every((p) => permissions.includes(p));
+                    return (
+                      <Button key={t.key} type="button" size="sm" variant={on ? "default" : "outline"} className="h-7 px-3" onClick={() => setPermissions(t.permissions)}>
+                        {t.label}
+                      </Button>
+                    );
+                  })}
+                </div>
+                {(() => {
+                  const t = ROLE_TEMPLATES.find((x) => x.permissions.length === permissions.length && x.permissions.every((p) => permissions.includes(p)));
+                  return t ? <p className="text-[11px] text-muted-foreground">{t.label}: {t.hint}. هر تیک را می‌توانید کم یا زیاد کنید.</p> : null;
+                })()}
               </div>
               <div className="grid grid-cols-2 gap-2 border rounded-md p-3 bg-muted/30">
                 {[...ALL_PERMISSIONS, ...sectionPerms].map(({ key, label }) => (
