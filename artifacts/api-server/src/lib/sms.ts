@@ -245,7 +245,7 @@ export interface SmsPlatformHooks {
   /** The platform's pattern code stored under this setting key ("" if none). */
   patternCode(key: string): Promise<string>;
   /** This month's quota of the current clinic. */
-  quotaStatus(): Promise<{ quota: number; used: number; reason?: string }>;
+  quotaStatus(): Promise<{ quota: number; used: number; extra?: number; reason?: string }>;
   /**
    * Name of the current clinic to add as the last variable of shared patterns,
    * or null when the platform's patterns don't take it (the owner's switch).
@@ -290,7 +290,7 @@ export function usesCentralSmsPanel(): boolean {
   return platformHooks !== null;
 }
 
-export async function centralQuotaStatus(): Promise<{ quota: number; used: number; reason?: string } | null> {
+export async function centralQuotaStatus(): Promise<{ quota: number; used: number; extra?: number; reason?: string } | null> {
   return platformHooks ? platformHooks.quotaStatus() : null;
 }
 

@@ -1,6 +1,6 @@
 // امکانات مدیریتی سامانه (نسخهٔ آنلاین): اطلاعیه به مطب‌ها، کد تخفیف، درخواست خرید اشتراک،
 // ثبت پرداخت‌ها و چیدمان منو. همه در رجیستری سامانه (platform.db).
-import { exec, getPlatformSetting, q, q1, setPlatformSetting } from "./store";
+import { addColumn, exec, getPlatformSetting, q, q1, setPlatformSetting } from "./store";
 import { effectivePlan, getPlan } from "./plans";
 import type { TenantRow } from "./tenants";
 
@@ -63,6 +63,116 @@ const SCHEMA = [
 
 export async function ensureExtrasSchema(): Promise<void> {
   for (const s of SCHEMA) await exec(s);
+  // درخواست خرید بستهٔ پیامک: plan_key = "sms:<کلید بسته>" و تعداد پیامک همان لحظهٔ خرید
+  await addColumn("purchase_requests", "sms_count", "INTEGER");
+}
+
+// ── Welcome free period for new clinics ─────────────────────────────────────────
+// مدیر سامانه تعیین می‌کند هر مطب تازه چند روز روی کدام پلن (معمولاً «دورهٔ رایگان») باشد؛
+// بعد از آن خودکار به پلن رایگان برمی‌گردد و برای بقیهٔ امکانات باید اشتراک بخرد.
+export interface WelcomeOffer {
+  enabled: boolean;
+  planKey: string;
+  days: number;
+  /** Shown on the sign-up page, e.g. «۲ ماه اول رایگان؛ همهٔ امکانات به‌جز پیامک» */
+  text: string;
+}
+const WELCOME_KEY = "welcome_offer";
+
+export async function getWelcomeOffer(): Promise<WelcomeOffer> {
+  const raw = parse<Partial<WelcomeOffer>>(await getPlatformSetting(WELCOME_KEY), {});
+  return {
+    enabled: Boolean(raw.enabled),
+    planKey: str(raw.planKey, 40),
+    days: Math.max(0, Math.min(3650, Math.round(Number(raw.days) || 0))),
+    text: str(raw.text, 200),
+  };
+}
+
+export async function saveWelcomeOffer(input: Partial<WelcomeOffer>): Promise<WelcomeOffer | string> {
+  const current = await getWelcomeOffer();
+  const next: WelcomeOffer = {
+    enabled: input.enabled === undefined ? current.enabled : Boolean(input.enabled),
+    planKey: input.planKey === undefined ? current.planKey : str(input.planKey, 40),
+    days: input.days === undefined ? current.days : Math.max(0, Math.min(3650, Math.round(Number(input.days) || 0))),
+    text: input.text === undefined ? current.text : str(input.text, 200),
+  };
+  if (next.enabled) {
+    const plan = await getPlan(next.planKey);
+    if (!plan || plan.isFree) return "پلن دورهٔ رایگان را انتخاب کنید (پلن رایگان پایه نمی‌شود)";
+    if (next.days < 1) return "تعداد روزهای دورهٔ رایگان را وارد کنید";
+  }
+  await setPlatformSetting(WELCOME_KEY, JSON.stringify(next));
+  return next;
+}
+
+/** On sign-up (and when the owner creates a clinic): start the welcome period, if one is on. */
+export async function applyWelcomeOffer(tenant: TenantRow): Promise<number | null> {
+  const offer = await getWelcomeOffer();
+  if (!offer.enabled || offer.days < 1) return null;
+  const plan = await getPlan(offer.planKey);
+  if (!plan || plan.isFree) return null;
+  return grantPlan(tenant, plan.key, offer.days, `دورهٔ رایگان خوش‌آمد (${offer.days} روز)`, "welcome");
+}
+
+// ── SMS packs (bought apart from the plan's monthly quota) ──────────────────────
+export interface SmsPack {
+  key: string;
+  name: string;
+  count: number;
+  priceToman: number;
+  active: boolean;
+}
+const SMS_PACKS_KEY = "sms_packs";
+const DEFAULT_SMS_PACKS: SmsPack[] = [
+  { key: "p500", name: "بستهٔ ۵۰۰ پیامک", count: 500, priceToman: 150000, active: true },
+  { key: "p1000", name: "بستهٔ ۱۰۰۰ پیامک", count: 1000, priceToman: 280000, active: true },
+];
+
+export async function listSmsPacks(): Promise<SmsPack[]> {
+  const raw = await getPlatformSetting(SMS_PACKS_KEY);
+  const list = raw === null ? DEFAULT_SMS_PACKS : parse<unknown[]>(raw, []);
+  return (Array.isArray(list) ? list : []).map((x) => {
+    const o = (x ?? {}) as Record<string, unknown>;
+    return {
+      key: str(o.key, 30),
+      name: str(o.name, 60),
+      count: Math.max(0, Math.round(Number(o.count) || 0)),
+      priceToman: Math.max(0, Math.round(Number(o.priceToman) || 0)),
+      active: o.active !== false,
+    };
+  }).filter((p) => p.key && p.count > 0);
+}
+
+export async function saveSmsPacks(input: unknown): Promise<SmsPack[] | string> {
+  if (!Array.isArray(input)) return "فهرست بسته‌ها درست نیست";
+  const packs: SmsPack[] = [];
+  const keys = new Set<string>();
+  for (const [i, x] of input.entries()) {
+    const o = (x ?? {}) as Record<string, unknown>;
+    const count = Math.round(Number(String(o.count ?? "").replace(/[,٬]/g, "")) || 0);
+    if (count < 1) return `تعداد پیامک بستهٔ ${i + 1} را وارد کنید`;
+    let key = str(o.key, 30).replace(/[^a-z0-9_]/gi, "").toLowerCase() || `p${count}`;
+    while (keys.has(key)) key = `${key}_${i}`;
+    keys.add(key);
+    packs.push({
+      key,
+      name: str(o.name, 60) || `بستهٔ ${count} پیامک`,
+      count,
+      priceToman: Math.max(0, Math.round(Number(String(o.priceToman ?? "").replace(/[,٬]/g, "")) || 0)),
+      active: o.active !== false,
+    });
+  }
+  await setPlatformSetting(SMS_PACKS_KEY, JSON.stringify(packs));
+  return packs;
+}
+
+/** Adds (or, with a negative number, takes back) bought SMS; never below zero. */
+export async function addSmsExtra(tenantId: number, count: number, note: string, source = "admin"): Promise<number> {
+  await exec("UPDATE tenants SET sms_extra = MAX(0, COALESCE(sms_extra, 0) + ?) WHERE id = ?", [Math.round(count), tenantId]);
+  await exec("INSERT INTO subscription_events (tenant_id, plan_key, source, note) VALUES (?, NULL, ?, ?)", [tenantId, source, note.slice(0, 400)]);
+  const row = await q1<{ n: number }>("SELECT sms_extra AS n FROM tenants WHERE id = ?", [tenantId]);
+  return Number(row?.n ?? 0);
 }
 
 const str = (v: unknown, max: number) => String(v ?? "").trim().slice(0, max);

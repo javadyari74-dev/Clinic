@@ -66,6 +66,7 @@ beforeAll(async () => {
   app.use(express.json({ limit: "10mb" }));
   app.use("/api", resolveClinic);
   app.use("/api", platformRouter);
+  app.use("/api", (await import("../src/platform/extras-routes")).default);
   app.use("/api", admin.default);
   app.use("/api", router);
   server = http.createServer(app);
@@ -476,5 +477,114 @@ describe("platform admin management", () => {
     expect((await api("PUT", "/platform-admin/password", { currentPassword: "very-long-password", newPassword: "new-long-password-1" }, t)).status).toBe(200);
     expect((await api("POST", "/platform-admin/login", { username: "owner", password: "very-long-password" })).status).toBe(401);
     expect(await adminLogin("owner", "new-long-password-1")).toBeTruthy();
+  });
+});
+
+describe("free period for new clinics and SMS packs", () => {
+  async function owner() {
+    return (await api("POST", "/platform-admin/login", { username: "owner", password: "new-long-password-1" })).body.token as string;
+  }
+  async function makeClinic(t: string, phone: string, extra: Record<string, unknown> = {}) {
+    const r = await api("POST", "/platform-admin/tenants", { name: `مطب ${phone.slice(-3)}`, ownerPhone: phone, password: "clinic-pass-1", ...extra }, t);
+    expect(r.status).toBe(201);
+    const login = await api("POST", "/auth/login", { clinicCode: r.body.code, username: phone, password: "clinic-pass-1" });
+    return { id: r.body.id as number, summary: r.body, token: login.body.token as string };
+  }
+
+  it("gives new clinics the owner's free period, hidden from the plans clinics can buy", async () => {
+    const t = await owner();
+    const plans = (await api("GET", "/platform-admin/plans", undefined, t)).body.plans as any[];
+    const trial = plans.find((p) => p.key === "trial");
+    expect(trial).toMatchObject({ forSale: false, smsMonthlyQuota: 0, isFree: false });
+
+    expect((await api("PUT", "/platform-admin/welcome-offer", { enabled: true, planKey: "free", days: 30 }, t)).status).toBe(400);
+    expect((await api("PUT", "/platform-admin/welcome-offer", { enabled: true, planKey: "trial", days: 0 }, t)).status).toBe(400);
+    const saved = await api("PUT", "/platform-admin/welcome-offer", { enabled: true, planKey: "trial", days: 60, text: "۲ ماه اول رایگان" }, t);
+    expect(saved.status).toBe(200);
+    expect((await api("GET", "/platform/info")).body.welcomeText).toBe("۲ ماه اول رایگان");
+
+    const c = await makeClinic(t, "09120000071");
+    expect(c.summary.planKey).toBe("trial");
+    expect(c.summary.trial).toBe(true);
+    const days = (c.summary.planExpiresAt - Date.now() / 1000) / 86400;
+    expect(days).toBeGreaterThan(59.9);
+    expect(days).toBeLessThan(60.1);
+    const me = (await api("GET", "/clinic/me", undefined, c.token)).body;
+    expect(me.plan).toMatchObject({ key: "trial", paid: true, forSale: false, smsExtra: 0 });
+    expect(me.plan.features).toContain("laser");
+    expect(me.plans.map((p: any) => p.key)).not.toContain("trial");
+    expect((await api("GET", "/laser/sessions", undefined, c.token)).status).not.toBe(402);
+    // the free period can't be bought
+    expect((await api("POST", "/clinic/purchase-requests", { planKey: "trial" }, c.token)).status).toBe(400);
+    // the owner can leave it out for a clinic they make by hand
+    const plain = await makeClinic(t, "09120000072", { welcomeOffer: false });
+    expect(plain.summary.planKey).toBeNull();
+    // sign-up by SMS gets it too
+    const signed = await signUp("09120000073", "مطب ثبت‌نامی");
+    expect((await api("GET", "/clinic/me", undefined, signed.token)).body.plan.key).toBe("trial");
+  });
+
+  it("sells SMS packs apart from the plan: used after the monthly quota, kept across months", async () => {
+    const t = await owner();
+    const packs = await api("PUT", "/platform-admin/sms-packs", { packs: [{ name: "", count: "۱٬۰۰۰".replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))), priceToman: 250000 }, { key: "small", name: "کوچک", count: 2, priceToman: 1000 }] }, t);
+    expect(packs.status).toBe(200);
+    expect(packs.body[0]).toMatchObject({ name: "بستهٔ 1000 پیامک", count: 1000 });
+
+    const c = await makeClinic(t, "09120000081");
+    const tenants = await import("../src/platform/tenants");
+    const { sendSms } = await import("../src/lib/sms");
+    const refused = await tenants.withClinic(c.id, () => sendSms({ to: "09121113333", text: "سلام", eventType: "manual" }));
+    expect(refused.ok).toBe(false);
+    expect(refused.error).toContain("بستهٔ پیامک بخرید");
+
+    const me = (await api("GET", "/clinic/me", undefined, c.token)).body;
+    expect(me.smsPacks.map((p: any) => p.key)).toEqual([packs.body[0].key, "small"]);
+    // a plan request and an SMS request can wait side by side
+    expect((await api("POST", "/clinic/purchase-requests", { planKey: "pro_monthly" }, c.token)).status).toBe(201);
+    const req = await api("POST", "/clinic/purchase-requests", { smsPackKey: "small", note: "۱۲۳۴" }, c.token);
+    expect(req.status).toBe(201);
+    const mine = (await api("GET", "/clinic/purchase-requests", undefined, c.token)).body as any[];
+    expect(mine.map((r) => r.status)).toEqual(["pending", "pending"]);
+    expect(mine.find((r) => r.sms_count === 2).plan_name).toContain("پیامک");
+
+    const approve = await api("POST", `/platform-admin/purchase-requests/${req.body.id}/approve`, {}, t);
+    expect(approve.status).toBe(200);
+    expect(approve.body.smsExtra).toBe(2);
+    expect((await api("GET", "/sms/credit", undefined, c.token)).body).toEqual({ ok: true, credit: 2 });
+    // the clinic stays on its free period (no plan change)
+    expect((await api("GET", "/clinic/me", undefined, c.token)).body.plan.key).toBe("trial");
+
+    panelCalls.length = 0;
+    expect((await tenants.withClinic(c.id, () => sendSms({ to: "09121113333", text: "سلام", eventType: "manual" }))).ok).toBe(true);
+    expect((await api("GET", "/clinic/me", undefined, c.token)).body.plan.smsExtra).toBe(1);
+    expect((await tenants.withClinic(c.id, () => sendSms({ to: "09121113333", text: "سلام", eventType: "manual" }))).ok).toBe(true);
+    expect((await tenants.withClinic(c.id, () => sendSms({ to: "09121113333", text: "سلام", eventType: "manual" }))).ok).toBe(false);
+    expect(panelCalls.filter((x) => x.endpoint === "SendSMS")).toHaveLength(2);
+
+    // on a plan with a monthly quota, the quota goes first and bought SMS stay
+    await api("PUT", `/platform-admin/tenants/${c.id}`, { addSms: 5 }, t);
+    await api("PUT", `/platform-admin/tenants/${c.id}`, { planKey: "pro_monthly", extendDays: 30 }, t);
+    await tenants.withClinic(c.id, () => sendSms({ to: "09121113333", text: "سلام", eventType: "manual" }));
+    const after = (await api("GET", "/clinic/me", undefined, c.token)).body.plan;
+    expect(after.smsExtra).toBe(5);
+    expect(after.smsUsedThisMonth).toBe(3);
+    // the owner can take some back, never below zero
+    await api("PUT", `/platform-admin/tenants/${c.id}`, { addSms: -50 }, t);
+    expect((await api("GET", `/platform-admin/tenants/${c.id}`, undefined, t)).body.smsExtra).toBe(0);
+  });
+
+  it("gives the free period to clinics already on the free plan", async () => {
+    const t = await owner();
+    const free = await makeClinic(t, "09120000091", { welcomeOffer: false });
+    expect(free.summary.planKey).toBeNull();
+    const r = await api("POST", "/platform-admin/welcome-offer/grant-free", {}, t);
+    expect(r.status).toBe(200);
+    expect(r.body.granted).toBeGreaterThanOrEqual(1);
+    expect((await api("GET", "/clinic/me", undefined, free.token)).body.plan.key).toBe("trial");
+    const stats = (await api("GET", "/platform-admin/stats", undefined, t)).body;
+    expect(stats.trialClinics).toBeGreaterThanOrEqual(2);
+    await api("PUT", "/platform-admin/welcome-offer", { enabled: false }, t);
+    expect((await api("GET", "/platform/info")).body.welcomeText).toBe("");
+    expect((await api("POST", "/platform-admin/welcome-offer/grant-free", {}, t)).status).toBe(400);
   });
 });

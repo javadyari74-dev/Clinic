@@ -54,24 +54,32 @@ export async function smsUsedThisMonth(tenantId: number, nowMs = Date.now()): Pr
 
 /**
  * Whether the clinic may send now. `parts` is the size of the message about to
- * go out: a 3-part message is refused when only 2 are left this month.
+ * go out: a 3-part message is refused when only 2 are left. What is left is this
+ * month's plan quota plus the SMS the clinic bought in packs (`extra`).
  */
-export async function smsQuotaStatus(tenantId: number, parts = 1): Promise<{ allowed: boolean; quota: number; used: number; reason?: string }> {
+export async function smsQuotaStatus(tenantId: number, parts = 1): Promise<{ allowed: boolean; quota: number; used: number; extra: number; reason?: string }> {
   const tenant = await getTenant(tenantId);
-  if (!tenant) return { allowed: false, quota: 0, used: 0, reason: "مطب پیدا نشد" };
+  if (!tenant) return { allowed: false, quota: 0, used: 0, extra: 0, reason: "مطب پیدا نشد" };
   const eff = await effectivePlan(tenant);
   const used = await smsUsedThisMonth(tenantId);
   const quota = eff.plan.smsMonthlyQuota;
+  const extra = Math.max(0, Number(tenant.sms_extra ?? 0));
   if (!eff.features.has("sms")) {
-    return { allowed: false, quota, used, reason: "پیامک در اشتراک فعلی مطب فعال نیست" };
+    return { allowed: false, quota, used, extra, reason: "پیامک در اشتراک فعلی مطب فعال نیست" };
   }
-  if (used >= quota) {
-    return { allowed: false, quota, used, reason: `سهمیهٔ پیامک این ماه (${quota} پیامک) تمام شده است` };
+  const left = Math.max(0, quota - used) + extra;
+  if (left <= 0) {
+    return {
+      allowed: false, quota, used, extra,
+      reason: quota > 0
+        ? `سهمیهٔ پیامک این ماه (${quota} پیامک) تمام شده است؛ از بخش «اشتراک» بستهٔ پیامک بخرید`
+        : "پیامک در این اشتراک جدا خریده می‌شود؛ از بخش «اشتراک» بستهٔ پیامک بخرید",
+    };
   }
-  if (used + parts > quota) {
-    return { allowed: false, quota, used, reason: `این پیامک ${parts} بخشی است ولی فقط ${quota - used} پیامک از سهمیهٔ این ماه مانده است؛ متن را کوتاه‌تر کنید` };
+  if (parts > left) {
+    return { allowed: false, quota, used, extra, reason: `این پیامک ${parts} بخشی است ولی فقط ${left} پیامک مانده است؛ متن را کوتاه‌تر کنید` };
   }
-  return { allowed: true, quota, used };
+  return { allowed: true, quota, used, extra };
 }
 
 export function installCentralSmsHooks(): void {
@@ -114,6 +122,13 @@ export function installCentralSmsHooks(): void {
       const tenantId = currentTenantId();
       if (!sent || tenantId === null) return;
       const n = Math.max(1, Math.floor(parts) || 1);
+      // اول از سهمیهٔ ماه کم می‌شود، بقیه از پیامک‌های خریداری‌شده
+      const tenant = await getTenant(tenantId);
+      if (tenant) {
+        const quota = (await effectivePlan(tenant)).plan.smsMonthlyQuota;
+        const fromExtra = n - Math.max(0, Math.min(n, quota - (await smsUsedThisMonth(tenantId))));
+        if (fromExtra > 0) await exec("UPDATE tenants SET sms_extra = MAX(0, COALESCE(sms_extra, 0) - ?) WHERE id = ?", [fromExtra, tenantId]);
+      }
       await exec(
         `INSERT INTO sms_usage (tenant_id, month, sent) VALUES (?, ?, ?)
          ON CONFLICT(tenant_id, month) DO UPDATE SET sent = sent + excluded.sent`,

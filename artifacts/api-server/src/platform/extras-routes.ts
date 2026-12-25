@@ -15,6 +15,12 @@ import { BACKUP_DIR, BACKUP_NAME, diskUsage, listBackups, runServerBackup } from
 import {
   PAYMENT_METHODS,
   addPayment,
+  addSmsExtra,
+  applyWelcomeOffer,
+  getWelcomeOffer,
+  listSmsPacks,
+  saveSmsPacks,
+  saveWelcomeOffer,
   deleteAnnouncement,
   deleteDiscountCode,
   getMenuLayout,
@@ -26,7 +32,7 @@ import {
   saveDiscountCode,
   setMenuLayout,
 } from "./extras";
-import { getPlan, listPlans } from "./plans";
+import { effectivePlan, getPlan, listPlans } from "./plans";
 import {
   FIELD_TYPES,
   SECTION_ICONS,
@@ -229,16 +235,56 @@ router.get("/platform-admin/revenue", guard, async (_req, res) => {
   res.json({ total: Number(total?.s ?? 0), count: Number(total?.n ?? 0), last30: Number(last30?.s ?? 0), pendingRequests: Number(pending?.n ?? 0), byMonth });
 });
 
+// ── Welcome free period & SMS packs ─────────────────────────────────────────────
+router.get("/platform-admin/welcome-offer", guard, async (_req, res) => {
+  res.json(await getWelcomeOffer());
+});
+
+router.put("/platform-admin/welcome-offer", guard, async (req, res) => {
+  const r = await saveWelcomeOffer(req.body ?? {});
+  if (typeof r === "string") return void res.status(400).json({ message: r });
+  res.json(r);
+});
+
+// دادن همین دورهٔ رایگان به مطب‌هایی که الان روی پلن رایگان‌اند (مثلاً وقتی طرح را تازه راه انداخته‌اید)
+router.post("/platform-admin/welcome-offer/grant-free", guard, async (req, res) => {
+  const offer = await getWelcomeOffer();
+  if (!offer.enabled) return void res.status(400).json({ message: "اول طرح دورهٔ رایگان را روشن و ذخیره کنید" });
+  let granted = 0;
+  for (const id of await listActiveTenantIds()) {
+    const t = await getTenant(id);
+    if (!t || (await effectivePlan(t)).paid) continue;
+    if (await applyWelcomeOffer(t)) granted++;
+  }
+  logger.info({ granted, by: adminName(req) }, "Welcome free period given to free clinics");
+  res.json({ granted });
+});
+
+router.get("/platform-admin/sms-packs", guard, async (_req, res) => {
+  res.json(await listSmsPacks());
+});
+
+router.put("/platform-admin/sms-packs", guard, async (req, res) => {
+  const r = await saveSmsPacks(req.body?.packs);
+  if (typeof r === "string") return void res.status(400).json({ message: r });
+  res.json(r);
+});
+
+/** A request row's name for lists: the plan's name, or «بستهٔ N پیامک». */
+function withPackName<T extends Record<string, unknown>>(rows: T[]): T[] {
+  return rows.map((r) => (Number(r.sms_count) > 0 ? { ...r, plan_name: `بستهٔ ${Number(r.sms_count).toLocaleString("fa-IR")} پیامک` } : r));
+}
+
 // ── Purchase requests (clinic asks, admin approves after card-to-card) ─────────────
 router.get("/platform-admin/purchase-requests", guard, async (req, res) => {
   const status = ["pending", "approved", "rejected"].includes(String(req.query.status)) ? String(req.query.status) : null;
-  const rows = await q(
+  const rows = await q<Record<string, unknown>>(
     `SELECT r.*, t.name AS tenant_name, t.code AS tenant_code, t.owner_phone AS tenant_phone, p.name AS plan_name
      FROM purchase_requests r LEFT JOIN tenants t ON t.id = r.tenant_id LEFT JOIN plans p ON p.key = r.plan_key
      ${status ? "WHERE r.status = ?" : ""} ORDER BY r.created_at DESC LIMIT 200`,
     status ? [status] : [],
   );
-  res.json(rows);
+  res.json(withPackName(rows));
 });
 
 router.post("/platform-admin/purchase-requests/:id/approve", guard, async (req, res) => {
@@ -246,10 +292,25 @@ router.post("/platform-admin/purchase-requests/:id/approve", guard, async (req, 
   if (!r) return void res.status(404).json({ message: "پیدا نشد" });
   if (r.status !== "pending") return void res.status(409).json({ message: "این درخواست قبلاً بررسی شده است" });
   const tenant = await getTenant(Number(r.tenant_id));
-  const plan = await getPlan(String(r.plan_key));
-  if (!tenant || !plan) return void res.status(400).json({ message: "مطب یا پلن پیدا نشد" });
   const b = req.body ?? {};
   const amount = b.amount === undefined || b.amount === "" ? Number(r.final_price) : Math.round(Number(String(b.amount).replace(/[,٬]/g, "")));
+  const smsCount = Number(r.sms_count ?? 0);
+  if (smsCount > 0) {
+    if (!tenant) return void res.status(400).json({ message: "مطب پیدا نشد" });
+    const { changes } = await exec(
+      "UPDATE purchase_requests SET status = 'approved', admin_note = ?, decided_by = ?, decided_at = unixepoch() WHERE id = ? AND status = 'pending'",
+      [b.note ? String(b.note).slice(0, 300) : null, adminName(req), r.id as number],
+    );
+    if (!changes) return void res.status(409).json({ message: "این درخواست قبلاً بررسی شده است" });
+    await addPayment({
+      tenantId: tenant.id, amount, method: String(b.method ?? "card"), planKey: String(r.plan_key),
+      reference: b.reference ?? null, note: (r.note as string) ?? null, createdBy: adminName(req),
+    });
+    const balance = await addSmsExtra(tenant.id, smsCount, `خرید ${smsCount} پیامک (درخواست #${r.id}) تأیید شد توسط ${adminName(req)}`, "sms_pack");
+    return void res.json({ ok: true, smsExtra: balance });
+  }
+  const plan = await getPlan(String(r.plan_key));
+  if (!tenant || !plan) return void res.status(400).json({ message: "مطب یا پلن پیدا نشد" });
   const { changes } = await exec(
     "UPDATE purchase_requests SET status = 'approved', admin_note = ?, decided_by = ?, decided_at = unixepoch() WHERE id = ? AND status = 'pending'",
     [b.note ? String(b.note).slice(0, 300) : null, adminName(req), r.id as number],
@@ -311,7 +372,7 @@ router.get("/platform-admin/backup-download", (req, res) => {
 // ── Clinic side: buy a subscription ──────────────────────────────────────────────
 router.post("/clinic/discount-check", requireAuth, async (req, res) => {
   const plan = await getPlan(String(req.body?.planKey ?? ""));
-  if (!plan || plan.isFree || !plan.active) return void res.status(400).json({ message: "اشتراک را انتخاب کنید" });
+  if (!plan || plan.isFree || !plan.active || !plan.forSale) return void res.status(400).json({ message: "اشتراک را انتخاب کنید" });
   const r = await priceWithCode(plan.key, req.body?.code);
   if (r.error) return void res.status(400).json({ message: r.error });
   res.json(r);
@@ -321,26 +382,38 @@ router.get("/clinic/purchase-requests", requireAuth, async (_req, res) => {
   const tenantId = currentTenantId();
   if (tenantId === null) return void res.json([]);
   res.json(
-    await q(
-      `SELECT r.id, r.plan_key, p.name AS plan_name, r.discount_code, r.price, r.final_price, r.note, r.status, r.admin_note, r.created_at, r.decided_at
+    withPackName(await q<Record<string, unknown>>(
+      `SELECT r.id, r.plan_key, p.name AS plan_name, r.sms_count, r.discount_code, r.price, r.final_price, r.note, r.status, r.admin_note, r.created_at, r.decided_at
        FROM purchase_requests r LEFT JOIN plans p ON p.key = r.plan_key WHERE r.tenant_id = ? ORDER BY r.created_at DESC LIMIT 20`,
       [tenantId],
-    ),
+    )),
   );
 });
 
 router.post("/clinic/purchase-requests", requireAdmin, async (req, res) => {
   const tenantId = currentTenantId();
   if (tenantId === null) return void res.status(404).end();
+  const note = String(req.body?.note ?? "").trim().slice(0, 300) || null;
+  if (req.body?.smsPackKey) {
+    const pack = (await listSmsPacks()).find((p) => p.active && p.key === String(req.body.smsPackKey));
+    if (!pack) return void res.status(400).json({ message: "بستهٔ پیامک را انتخاب کنید" });
+    // یک درخواست بستهٔ پیامک در انتظار برای هر مطب (درخواست اشتراک جداست)
+    await exec("DELETE FROM purchase_requests WHERE tenant_id = ? AND status = 'pending' AND sms_count > 0", [tenantId]);
+    const { lastId } = await exec(
+      "INSERT INTO purchase_requests (tenant_id, plan_key, sms_count, price, final_price, note) VALUES (?, ?, ?, ?, ?, ?)",
+      [tenantId, `sms:${pack.key}`, pack.count, pack.priceToman, pack.priceToman, note],
+    );
+    return void res.status(201).json({ id: lastId, price: pack.priceToman, finalPrice: pack.priceToman });
+  }
   const plan = await getPlan(String(req.body?.planKey ?? ""));
-  if (!plan || plan.isFree || !plan.active) return void res.status(400).json({ message: "اشتراک را انتخاب کنید" });
+  if (!plan || plan.isFree || !plan.active || !plan.forSale) return void res.status(400).json({ message: "اشتراک را انتخاب کنید" });
   const price = await priceWithCode(plan.key, req.body?.discountCode);
   if (price.error) return void res.status(400).json({ message: price.error });
-  // فقط یک درخواست در انتظار برای هر مطب: درخواست قبلی جایگزین می‌شود
-  await exec("DELETE FROM purchase_requests WHERE tenant_id = ? AND status = 'pending'", [tenantId]);
+  // فقط یک درخواست اشتراک در انتظار برای هر مطب: درخواست قبلی جایگزین می‌شود
+  await exec("DELETE FROM purchase_requests WHERE tenant_id = ? AND status = 'pending' AND COALESCE(sms_count, 0) = 0", [tenantId]);
   const { lastId } = await exec(
     "INSERT INTO purchase_requests (tenant_id, plan_key, discount_code, price, final_price, note) VALUES (?, ?, ?, ?, ?, ?)",
-    [tenantId, plan.key, price.code, price.price, price.finalPrice, String(req.body?.note ?? "").trim().slice(0, 300) || null],
+    [tenantId, plan.key, price.code, price.price, price.finalPrice, note],
   );
   res.status(201).json({ id: lastId, price: price.price, finalPrice: price.finalPrice });
 });

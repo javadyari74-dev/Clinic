@@ -57,6 +57,8 @@ export interface Plan {
   myketSku: string | null;
   sortOrder: number;
   active: boolean;
+  /** Shown to clinics and buyable; off for plans only the owner gives (e.g. a free trial period) */
+  forSale: boolean;
 }
 
 export const FREE_PLAN_KEY = "free";
@@ -76,6 +78,7 @@ const DEFAULT_PLANS: Plan[] = [
     myketSku: null,
     sortOrder: 0,
     active: true,
+    forSale: true,
   },
   {
     key: "pro_monthly",
@@ -91,6 +94,7 @@ const DEFAULT_PLANS: Plan[] = [
     myketSku: "pro_monthly",
     sortOrder: 1,
     active: true,
+    forSale: true,
   },
   {
     key: "pro_yearly",
@@ -106,13 +110,33 @@ const DEFAULT_PLANS: Plan[] = [
     myketSku: "pro_yearly",
     sortOrder: 2,
     active: true,
+    forSale: true,
   },
 ];
+
+export const TRIAL_PLAN_KEY = "trial";
+/** دورهٔ رایگان: همهٔ امکانات به‌جز پیامک (سهمیهٔ صفر؛ پیامک با بستهٔ جدا خریده می‌شود) */
+const TRIAL_PLAN: Plan = {
+  key: TRIAL_PLAN_KEY,
+  name: "دورهٔ رایگان",
+  description: "همهٔ امکانات به‌جز پیامک؛ پیامک را با بستهٔ پیامک جدا بخرید",
+  features: ALL_FEATURES,
+  smsMonthlyQuota: 0,
+  maxUsers: 10,
+  priceToman: 0,
+  durationDays: 60,
+  isFree: false,
+  bazaarSku: null,
+  myketSku: null,
+  sortOrder: 9,
+  active: true,
+  forSale: false,
+};
 
 type PlanRow = {
   key: string; name: string; description: string; features: string; sms_monthly_quota: number; max_users: number;
   price_toman: number; duration_days: number; is_free: number; bazaar_sku: string | null; myket_sku: string | null;
-  sort_order: number; active: number;
+  sort_order: number; active: number; for_sale?: number | null;
 };
 
 function fromRow(r: PlanRow): Plan {
@@ -138,11 +162,17 @@ function fromRow(r: PlanRow): Plan {
     myketSku: r.myket_sku,
     sortOrder: Number(r.sort_order),
     active: Number(r.active) === 1,
+    forSale: r.for_sale == null ? true : Number(r.for_sale) === 1,
   };
 }
 
 export async function seedDefaultPlans(): Promise<void> {
   const existing = await q1<{ n: number }>("SELECT COUNT(*) AS n FROM plans");
+  // پلن «دورهٔ رایگان» یک بار ساخته می‌شود؛ بعد از آن مدیر سامانه ویرایش یا حذفش می‌کند
+  if (!(await getPlatformSetting("trial_plan_seeded"))) {
+    if (!(await getPlan(TRIAL_PLAN_KEY))) await savePlan(TRIAL_PLAN);
+    await setPlatformSetting("trial_plan_seeded", "1");
+  }
   if (Number(existing?.n ?? 0) === 0) {
     for (const p of DEFAULT_PLANS) await savePlan(p);
     await setPlatformSetting("features_added", JSON.stringify(LATER_FEATURES));
@@ -182,15 +212,15 @@ export async function getFreePlan(): Promise<Plan> {
 export async function savePlan(p: Plan): Promise<void> {
   const features = [...new Set([...CORE_FEATURES, ...p.features.filter((k) => FEATURE_KEYS.has(k))])];
   await exec(
-    `INSERT INTO plans (key, name, description, features, sms_monthly_quota, max_users, price_toman, duration_days, is_free, bazaar_sku, myket_sku, sort_order, active)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO plans (key, name, description, features, sms_monthly_quota, max_users, price_toman, duration_days, is_free, bazaar_sku, myket_sku, sort_order, active, for_sale)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(key) DO UPDATE SET name = excluded.name, description = excluded.description, features = excluded.features,
        sms_monthly_quota = excluded.sms_monthly_quota, max_users = excluded.max_users, price_toman = excluded.price_toman,
        duration_days = excluded.duration_days, is_free = excluded.is_free, bazaar_sku = excluded.bazaar_sku,
-       myket_sku = excluded.myket_sku, sort_order = excluded.sort_order, active = excluded.active`,
+       myket_sku = excluded.myket_sku, sort_order = excluded.sort_order, active = excluded.active, for_sale = excluded.for_sale`,
     [
       p.key, p.name, p.description, JSON.stringify(features), p.smsMonthlyQuota, p.maxUsers, p.priceToman, p.durationDays,
-      p.isFree ? 1 : 0, p.bazaarSku || null, p.myketSku || null, p.sortOrder, p.active ? 1 : 0,
+      p.isFree ? 1 : 0, p.bazaarSku || null, p.myketSku || null, p.sortOrder, p.active ? 1 : 0, p.forSale === false ? 0 : 1,
     ],
   );
 }

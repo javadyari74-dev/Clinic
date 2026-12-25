@@ -109,8 +109,17 @@ const SCHEMA = [
   )`,
 ];
 
+/** Adds a column to a table created by an older version (CREATE TABLE IF NOT EXISTS leaves it out). */
+export async function addColumn(table: string, column: string, definition: string): Promise<void> {
+  const cols = await q<{ name: string }>(`PRAGMA table_info(${table})`);
+  if (!cols.some((c) => c.name === column)) await exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+}
+
 export async function ensurePlatformSchema(): Promise<void> {
   for (const stmt of SCHEMA) await exec(stmt);
+  // پلن‌هایی که مشتری نمی‌تواند بخرد (مثل دورهٔ رایگان) و پیامک‌های خریداری‌شده جدا از سهمیهٔ ماهانه
+  await addColumn("plans", "for_sale", "INTEGER NOT NULL DEFAULT 1");
+  await addColumn("tenants", "sms_extra", "INTEGER NOT NULL DEFAULT 0");
 }
 
 export async function getPlatformSetting(key: string): Promise<string | null> {

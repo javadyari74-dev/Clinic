@@ -12,6 +12,7 @@ import { FEATURES, FEATURE_KEYS, deletePlan, effectivePlan, getPlan, listPlans, 
 import { CREDIT_KEYS, PLATFORM_SMS_KEYS, checkPanelCredit, creditStatus, otpRoute, platformPanel, smsUsedThisMonth } from "./central-sms";
 import { OTP_LAST_ERROR_KEY } from "./otp";
 import { createTenant, getTenant, getTenantByOwnerPhone, withClinic, type TenantRow } from "./tenants";
+import { addSmsExtra, applyWelcomeOffer } from "./extras";
 import { exec, getPlatformSetting, q, q1, setPlatformSetting } from "./store";
 import { normalizePhone, sendWithPanel } from "../lib/sms";
 
@@ -125,6 +126,8 @@ async function tenantSummary(t: TenantRow) {
     createdAt: t.created_at,
     lastSeenAt: t.last_seen_at,
     smsUsedThisMonth: await smsUsedThisMonth(t.id),
+    smsExtra: Math.max(0, Number(t.sms_extra ?? 0)),
+    trial: eff.paid && !eff.plan.forSale,
   };
 }
 
@@ -205,14 +208,20 @@ router.post("/platform-admin/tenants", async (req, res) => {
     `ساخته‌شده توسط ${admin}`,
   ]);
   const ownerUsername = password ? await setOwnerPassword(tenant, password) : tenant.owner_phone;
-  res.status(201).json({ ...(await tenantSummary(tenant)), ownerUsername });
+  // دورهٔ رایگان خوش‌آمد، مگر مدیر سامانه تیکش را برداشته باشد
+  if (req.body?.welcomeOffer !== false) await applyWelcomeOffer(tenant);
+  res.status(201).json({ ...(await tenantSummary((await getTenant(tenant.id))!)), ownerUsername });
 });
 
 router.get("/platform-admin/stats", async (_req, res) => {
   const now = Math.floor(Date.now() / 1000);
   const total = await q1<{ n: number }>("SELECT COUNT(*) AS n FROM tenants");
   const paid = await q1<{ n: number }>(
-    "SELECT COUNT(*) AS n FROM tenants t JOIN plans p ON p.key = t.plan_key WHERE p.is_free = 0 AND (t.plan_expires_at IS NULL OR t.plan_expires_at > ?)",
+    "SELECT COUNT(*) AS n FROM tenants t JOIN plans p ON p.key = t.plan_key WHERE p.is_free = 0 AND p.for_sale = 1 AND p.active = 1 AND (t.plan_expires_at IS NULL OR t.plan_expires_at > ?)",
+    [now],
+  );
+  const trial = await q1<{ n: number }>(
+    "SELECT COUNT(*) AS n FROM tenants t JOIN plans p ON p.key = t.plan_key WHERE p.is_free = 0 AND p.for_sale = 0 AND p.active = 1 AND (t.plan_expires_at IS NULL OR t.plan_expires_at > ?)",
     [now],
   );
   const week = await q1<{ n: number }>("SELECT COUNT(*) AS n FROM tenants WHERE created_at > ?", [now - 7 * 86400]);
@@ -220,6 +229,7 @@ router.get("/platform-admin/stats", async (_req, res) => {
   res.json({
     clinics: Number(total?.n ?? 0),
     paidClinics: Number(paid?.n ?? 0),
+    trialClinics: Number(trial?.n ?? 0),
     newThisWeek: Number(week?.n ?? 0),
     activeThisWeek: Number(active?.n ?? 0),
     smsCredit: await creditStatus(),
@@ -252,6 +262,11 @@ router.put("/platform-admin/tenants/:id", async (req, res) => {
     await exec("UPDATE tenants SET status = ? WHERE id = ?", [b.status, id]);
   }
   if (b.notes !== undefined) await exec("UPDATE tenants SET notes = ? WHERE id = ?", [String(b.notes).slice(0, 2000), id]);
+  if (b.addSms !== undefined) {
+    const n = Math.round(Number(String(b.addSms).replace(/[,٬]/g, "")) || 0);
+    if (!n) return void res.status(400).json({ message: "تعداد پیامک را وارد کنید" });
+    await addSmsExtra(id, n, `${n > 0 ? "افزودن" : "کم کردن"} ${Math.abs(n)} پیامک توسط ${admin}${b.note ? `: ${String(b.note).slice(0, 200)}` : ""}`);
+  }
   if (b.name !== undefined && String(b.name).trim().length >= 2) {
     await exec("UPDATE tenants SET name = ? WHERE id = ?", [String(b.name).trim().slice(0, 80), id]);
   }
@@ -332,6 +347,7 @@ function planFromBody(key: string, b: Record<string, unknown>, existing?: Plan):
     myketSku: b.myketSku === undefined ? existing?.myketSku ?? null : String(b.myketSku || "") || null,
     sortOrder: int(b.sortOrder, existing?.sortOrder ?? 0),
     active: b.active === undefined ? existing?.active ?? true : Boolean(b.active),
+    forSale: b.forSale === undefined ? existing?.forSale ?? true : Boolean(b.forSale),
   };
 }
 
@@ -341,7 +357,10 @@ router.put("/platform-admin/plans/:key", async (req, res) => {
   const existing = await getPlan(key);
   const plan = planFromBody(key, req.body ?? {}, existing);
   if (typeof plan === "string") return void res.status(400).json({ message: plan });
-  if (key === "free") plan.isFree = true;
+  if (key === "free") {
+    plan.isFree = true;
+    plan.forSale = true;
+  }
   await savePlan(plan);
   res.json(await getPlan(key));
 });

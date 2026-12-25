@@ -15,6 +15,8 @@ export interface TenantRow {
   name: string;
   owner_phone: string;
   owner_user_id: number | null;
+  /** SMS bought in packs: used after the plan's monthly quota, never expires */
+  sms_extra?: number | null;
   status: "active" | "suspended";
   plan_key: string | null;
   plan_expires_at: number | null;

@@ -12,8 +12,8 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { useToast } from "@/hooks/use-toast";
 import { apiErrorMessage, toastApiError } from "@/lib/api-error";
 import { formatShamsiDate, toPersianDigits } from "@/lib/format";
-import { FEATURE_LABELS, useClinic, usePlatformInfo, type PlanSummary } from "@/hooks/use-platform";
-import { Crown, Check, Copy, MessageSquare, Users, Phone } from "lucide-react";
+import { FEATURE_LABELS, useClinic, usePlatformInfo, type PlanSummary, type SmsPackSummary } from "@/hooks/use-platform";
+import { Crown, Check, Copy, Gift, MessageSquare, Users, Phone } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const toman = (n: number) => toPersianDigits(Math.round(n).toLocaleString("en-US"));
@@ -84,15 +84,20 @@ interface PurchaseRequest {
 const STATUS_LABEL = { pending: "در انتظار تأیید", approved: "تأیید شد", rejected: "رد شد" } as const;
 
 // خرید با کارت‌به‌کارت: مطب درخواست می‌دهد، مدیر سامانه پس از دیدن واریز تأیید می‌کند و اشتراک فعال می‌شود
-function BuyDialog({ plan, paymentInfo, supportPhone, onClose }: { plan: PlanSummary | null; paymentInfo?: string; supportPhone?: string; onClose: () => void }) {
+type Purchase = { kind: "plan"; plan: PlanSummary } | { kind: "sms"; pack: SmsPackSummary };
+
+function BuyDialog({ item, paymentInfo, supportPhone, onClose }: { item: Purchase | null; paymentInfo?: string; supportPhone?: string; onClose: () => void }) {
   const { toast } = useToast();
   const qc = useQueryClient();
   const [code, setCode] = useState("");
   const [checked, setChecked] = useState<{ code: string | null; finalPrice: number } | null>(null);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
-  if (!plan) return null;
-  const finalPrice = checked?.finalPrice ?? plan.priceToman;
+  if (!item) return null;
+  const plan = item.kind === "plan" ? item.plan : null;
+  const basePrice = item.kind === "plan" ? item.plan.priceToman : item.pack.priceToman;
+  const title = item.kind === "plan" ? `خرید اشتراک «${item.plan.name}»` : `خرید «${item.pack.name}»`;
+  const finalPrice = checked?.finalPrice ?? basePrice;
   async function check() {
     setBusy(true);
     try {
@@ -116,10 +121,15 @@ function BuyDialog({ plan, paymentInfo, supportPhone, onClose }: { plan: PlanSum
       await customFetch("/api/clinic/purchase-requests", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ planKey: plan!.key, discountCode: checked?.code ?? null, note }),
+        body: JSON.stringify(item!.kind === "plan"
+          ? { planKey: item!.plan.key, discountCode: checked?.code ?? null, note }
+          : { smsPackKey: item!.pack.key, note }),
       });
       await qc.invalidateQueries({ queryKey: ["/api/clinic/purchase-requests"] });
-      toast({ title: "درخواست ثبت شد", description: "پس از تأیید واریز، اشتراک خودکار فعال می‌شود." });
+      toast({
+        title: "درخواست ثبت شد",
+        description: item!.kind === "plan" ? "پس از تأیید واریز، اشتراک خودکار فعال می‌شود." : "پس از تأیید واریز، پیامک‌ها به حساب مطب اضافه می‌شود.",
+      });
       onClose();
     } catch (err) {
       toastApiError(err, "ثبت درخواست ناموفق بود");
@@ -130,19 +140,21 @@ function BuyDialog({ plan, paymentInfo, supportPhone, onClose }: { plan: PlanSum
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent dir="rtl" className="flex max-h-[92vh] max-w-md flex-col overflow-hidden">
-        <DialogHeader><DialogTitle>خرید اشتراک «{plan.name}»</DialogTitle></DialogHeader>
+        <DialogHeader><DialogTitle>{title}</DialogTitle></DialogHeader>
         <div className="-mx-1 min-h-0 flex-1 space-y-3 overflow-y-auto px-1 text-sm">
           <div className="rounded-2xl bg-muted/50 p-3 text-center">
             <div className="text-xs text-muted-foreground">مبلغ قابل پرداخت</div>
             <div className="text-2xl font-extrabold">{toman(finalPrice)} <span className="text-sm font-normal">تومان</span></div>
-            {checked?.code && finalPrice !== plan.priceToman && (
-              <div className="text-xs text-muted-foreground line-through">{toman(plan.priceToman)} تومان</div>
+            {checked?.code && finalPrice !== basePrice && (
+              <div className="text-xs text-muted-foreground line-through">{toman(basePrice)} تومان</div>
             )}
           </div>
-          <div className="flex gap-2">
-            <Input dir="ltr" value={code} onChange={(e) => { setCode(e.target.value.toUpperCase()); setChecked(null); }} placeholder="کد تخفیف (اختیاری)" />
-            <Button variant="outline" disabled={busy || !code.trim()} onClick={check}>اعمال</Button>
-          </div>
+          {plan && (
+            <div className="flex gap-2">
+              <Input dir="ltr" value={code} onChange={(e) => { setCode(e.target.value.toUpperCase()); setChecked(null); }} placeholder="کد تخفیف (اختیاری)" />
+              <Button variant="outline" disabled={busy || !code.trim()} onClick={check}>اعمال</Button>
+            </div>
+          )}
           <div className="space-y-1 rounded-2xl border p-3">
             <div className="font-bold">۱. واریز</div>
             {paymentInfo ? (
@@ -196,7 +208,7 @@ export default function Subscription() {
   const queryClient = useQueryClient();
   const [name, setName] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [buying, setBuying] = useState<PlanSummary | null>(null);
+  const [buying, setBuying] = useState<Purchase | null>(null);
 
   if (isLoading || !data?.clinic || !data.plan) {
     return (
@@ -207,6 +219,9 @@ export default function Subscription() {
   }
   const { clinic, plan } = data;
   const nameVal = name ?? clinic.name;
+  const trial = plan.paid && plan.forSale === false;
+  const smsExtra = plan.smsExtra ?? 0;
+  const daysLeft = plan.paid && plan.expiresAt ? Math.max(0, Math.ceil((plan.expiresAt * 1000 - Date.now()) / 86_400_000)) : null;
 
   async function saveName() {
     setSaving(true);
@@ -263,21 +278,29 @@ export default function Subscription() {
           </CardContent>
         </Card>
 
-        <Card>
+        <Card className={cn(trial && "border-emerald-400 ring-2 ring-emerald-400/30")}>
           <CardHeader className="pb-2">
-            <CardTitle className="text-base">اشتراک فعلی: {plan.name}</CardTitle>
+            <CardTitle className="flex items-center gap-2 text-base">
+              {trial && <Gift className="h-4 w-4 text-emerald-600" />}
+              اشتراک فعلی: {plan.name}
+            </CardTitle>
             <CardDescription>
-              {plan.paid
-                ? plan.expiresAt
-                  ? `تا ${formatShamsiDate(plan.expiresAt)}`
-                  : "بدون تاریخ پایان"
-                : "امکانات پایه رایگان است؛ برای باز شدن بقیهٔ بخش‌ها اشتراک بخرید."}
+              {trial
+                ? `همهٔ امکانات باز است تا ${plan.expiresAt ? formatShamsiDate(plan.expiresAt) : "—"}${daysLeft !== null ? ` (${toPersianDigits(daysLeft)} روز مانده)` : ""}؛ بعد از آن برای ادامه اشتراک بخرید.`
+                : plan.paid
+                  ? plan.expiresAt
+                    ? `تا ${formatShamsiDate(plan.expiresAt)}${daysLeft !== null && daysLeft <= 14 ? ` (${toPersianDigits(daysLeft)} روز مانده)` : ""}`
+                    : "بدون تاریخ پایان"
+                  : "امکانات پایه رایگان است؛ برای باز شدن بقیهٔ بخش‌ها اشتراک بخرید."}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-1 text-sm">
             <div>
-              پیامک این ماه: {toPersianDigits(plan.smsUsedThisMonth)} از {toPersianDigits(plan.smsMonthlyQuota)}
+              {plan.smsMonthlyQuota > 0
+                ? `پیامک این ماه: ${toPersianDigits(plan.smsUsedThisMonth)} از ${toPersianDigits(plan.smsMonthlyQuota)}`
+                : "این اشتراک سهمیهٔ پیامک ماهانه ندارد"}
             </div>
+            <div>پیامک خریداری‌شده: {toPersianDigits(smsExtra)}</div>
             <div>حداکثر کاربر: {toPersianDigits(plan.maxUsers)}</div>
           </CardContent>
         </Card>
@@ -285,11 +308,33 @@ export default function Subscription() {
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {(data.plans ?? []).map((p) => (
-          <PlanCard key={p.key} plan={p} current={p.key === plan.key} onBuy={() => setBuying(p)} />
+          <PlanCard key={p.key} plan={p} current={p.key === plan.key} onBuy={() => setBuying({ kind: "plan", plan: p })} />
         ))}
       </div>
+      {(data.smsPacks ?? []).length > 0 && (
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="flex items-center gap-2 text-base"><MessageSquare className="h-4 w-4 text-primary" /> خرید بستهٔ پیامک</CardTitle>
+            <CardDescription>
+              پیامک‌های خریداری‌شده تاریخ انقضا ندارند و بعد از تمام شدن سهمیهٔ ماهانهٔ اشتراک مصرف می‌شوند.
+              {!plan.features.includes("sms") && " پیامک در اشتراک فعلی فعال نیست؛ بسته بعد از تهیهٔ اشتراک قابل استفاده است."}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {(data.smsPacks ?? []).map((pk) => (
+              <div key={pk.key} className="flex items-center justify-between gap-2 rounded-2xl border p-3">
+                <div>
+                  <div className="font-bold">{pk.name}</div>
+                  <div className="text-xs text-muted-foreground">{toPersianDigits(pk.count)} پیامک · {toman(pk.priceToman)} تومان</div>
+                </div>
+                <Button size="sm" onClick={() => setBuying({ kind: "sms", pack: pk })}>خرید</Button>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
       <RequestsHistory />
-      {buying && <BuyDialog plan={buying} paymentInfo={data.paymentInfo} supportPhone={data.supportPhone} onClose={() => setBuying(null)} />}
+      {buying && <BuyDialog item={buying} paymentInfo={data.paymentInfo} supportPhone={data.supportPhone} onClose={() => setBuying(null)} />}
     </div>
   );
 }

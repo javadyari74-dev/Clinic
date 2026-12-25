@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
-import { Sparkles, Eye, EyeOff, Smartphone, Users } from "lucide-react";
+import { Sparkles, Eye, EyeOff, Smartphone, Users, Gift } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const CLINIC_CODE_KEY = "clinic_code";
@@ -364,7 +364,15 @@ export default function Login() {
             ))}
           </div>
         </CardHeader>
-        <CardContent>{tab === "owner" ? <OwnerLogin /> : <PasswordLogin withClinicCode />}</CardContent>
+        <CardContent className="space-y-3">
+          {info.data.welcomeText && tab === "owner" && (
+            <div className="flex items-center gap-2 rounded-2xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-900" role="note">
+              <Gift className="h-4 w-4 shrink-0" />
+              <span>{info.data.welcomeText}</span>
+            </div>
+          )}
+          {tab === "owner" ? <OwnerLogin /> : <PasswordLogin withClinicCode />}
+        </CardContent>
       </Card>
     </Shell>
   );

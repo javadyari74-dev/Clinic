@@ -121,6 +121,8 @@ interface PurchaseRequest {
   tenant_phone: string | null;
   plan_key: string;
   plan_name: string | null;
+  /** SMS pack request: how many SMS are added on approval */
+  sms_count?: number | null;
   discount_code: string | null;
   price: number;
   final_price: number;
@@ -201,7 +203,11 @@ function RequestsList({ api }: { api: AdminApi }) {
         <DialogContent dir="rtl" className="max-w-sm">
           <DialogHeader><DialogTitle>تأیید پرداخت {approving?.tenant_name}</DialogTitle></DialogHeader>
           <div className="space-y-2 text-sm">
-            <p className="text-muted-foreground">پس از تأیید، پرداخت ثبت و اشتراک «{approving?.plan_name}» برای مطب فعال/تمدید می‌شود.</p>
+            <p className="text-muted-foreground">
+              {approving?.sms_count
+                ? `پس از تأیید، پرداخت ثبت و ${fa(approving.sms_count)} پیامک به حساب مطب اضافه می‌شود.`
+                : `پس از تأیید، پرداخت ثبت و اشتراک «${approving?.plan_name ?? ""}» برای مطب فعال/تمدید می‌شود.`}
+            </p>
             <div className="space-y-1"><Label className="text-xs">مبلغ دریافتی (تومان)</Label><Input dir="ltr" value={amount} onChange={(e) => setAmount(e.target.value)} /></div>
             <div className="space-y-1"><Label className="text-xs">شمارهٔ پیگیری (اختیاری)</Label><Input dir="ltr" value={reference} onChange={(e) => setReference(e.target.value)} /></div>
           </div>
@@ -282,7 +288,7 @@ function PaymentsList({ api }: { api: AdminApi }) {
           <div className="min-w-0 flex-1">
             <div className="truncate font-medium">{p.tenant_name ?? "—"} · {toman(p.amount)}</div>
             <div className="truncate text-xs text-muted-foreground">
-              {methods[p.method] ?? p.method}{p.plan_key ? ` · ${p.plan_key}` : ""}{p.reference ? ` · پیگیری ${p.reference}` : ""} · {formatShamsiDate(p.paid_at)}
+              {methods[p.method] ?? p.method}{p.plan_key ? ` · ${p.plan_key.startsWith("sms:") ? "بستهٔ پیامک" : p.plan_key}` : ""}{p.reference ? ` · پیگیری ${p.reference}` : ""} · {formatShamsiDate(p.paid_at)}
             </div>
           </div>
           <Button size="icon" variant="ghost" className="text-destructive" onClick={() => remove(p)} aria-label="حذف"><Trash2 className="h-4 w-4" /></Button>

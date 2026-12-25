@@ -11,6 +11,15 @@ export interface PlatformInfo {
   multiTenant: boolean;
   appName?: string;
   supportPhone?: string;
+  /** The owner's line about the free period for new clinics (empty when off) */
+  welcomeText?: string;
+}
+
+export interface SmsPackSummary {
+  key: string;
+  name: string;
+  count: number;
+  priceToman: number;
 }
 
 export interface PlanSummary {
@@ -39,8 +48,13 @@ export interface ClinicMe {
     features: string[];
     smsMonthlyQuota: number;
     smsUsedThisMonth: number;
+    /** SMS bought in packs, used after the monthly quota */
+    smsExtra?: number;
     maxUsers: number;
+    /** false for a plan only the owner gives (the free period) */
+    forSale?: boolean;
   };
+  smsPacks?: SmsPackSummary[];
   features?: { key: string; label: string; core: boolean }[];
   plans?: PlanSummary[];
   supportPhone?: string;

@@ -3,7 +3,7 @@
 import { Router, type IRouter, type RequestHandler } from "express";
 import jwt from "jsonwebtoken";
 import { eq } from "drizzle-orm";
-import { announcementsForTenant, getMenuLayout } from "./extras";
+import { announcementsForTenant, applyWelcomeOffer, getMenuLayout, getWelcomeOffer, listSmsPacks } from "./extras";
 import { currentTenantId, db, isMultiTenant, runWithClinicDb, usersTable } from "@workspace/db";
 import { signToken, verifyToken, requireAuth, requireAdmin } from "../lib/auth";
 import { normalizePhone } from "../lib/sms";
@@ -88,8 +88,15 @@ router.get("/platform/info", async (_req, res) => {
     multiTenant: true,
     appName: await appName(),
     supportPhone: (await getPlatformSetting("support_phone")) ?? "",
+    welcomeText: await welcomeText(),
   });
 });
+
+/** The sign-up page's line about the free period, only while it is on. */
+async function welcomeText(): Promise<string> {
+  const offer = await getWelcomeOffer();
+  return offer.enabled && offer.days > 0 ? offer.text : "";
+}
 
 router.post("/platform/otp/request", async (req, res) => {
   if (!isMultiTenant()) return void res.status(404).end();
@@ -183,6 +190,11 @@ router.post("/platform/signup", async (req, res) => {
     return;
   }
   await exec("INSERT INTO subscription_events (tenant_id, plan_key, source, note) VALUES (?, NULL, 'signup', 'ثبت‌نام')", [tenant.id]);
+  try {
+    await applyWelcomeOffer(tenant);
+  } catch (err) {
+    logger.error({ err, tenantId: tenant.id }, "Welcome free period was not given");
+  }
   const login = await ownerLogin(tenant);
   res.status(201).json({ ...login, clinic: { code: tenant.code, name: tenant.name } });
 });
@@ -197,7 +209,7 @@ router.get("/clinic/me", requireAuth, async (_req, res) => {
   const tenant = await getTenant(tenantId);
   if (!tenant) return void res.status(404).end();
   const eff = await effectivePlan(tenant);
-  const plans = (await listPlans()).filter((p) => p.active);
+  const plans = (await listPlans()).filter((p) => p.active && p.forSale);
   res.json({
     multiTenant: true,
     appName: await appName(),
@@ -210,8 +222,12 @@ router.get("/clinic/me", requireAuth, async (_req, res) => {
       features: [...eff.features],
       smsMonthlyQuota: eff.plan.smsMonthlyQuota,
       smsUsedThisMonth: await smsUsedThisMonth(tenantId),
+      smsExtra: Math.max(0, Number(tenant.sms_extra ?? 0)),
       maxUsers: eff.plan.maxUsers,
+      /** A plan only the owner gives (the free period): the app shows days left instead of «renew» */
+      forSale: eff.plan.forSale,
     },
+    smsPacks: (await listSmsPacks()).filter((p) => p.active).map((p) => ({ key: p.key, name: p.name, count: p.count, priceToman: p.priceToman })),
     features: FEATURES,
     supportPhone: (await getPlatformSetting("support_phone")) ?? "",
     paymentInfo: (await getPlatformSetting("payment_info")) ?? "",

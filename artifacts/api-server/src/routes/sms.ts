@@ -325,9 +325,10 @@ router.get("/sms/credit", async (_req, res): Promise<void> => {
       res.json({ ok: false, error: "مطب مشخص نیست" });
       return;
     }
-    res.json(status.reason && status.quota === 0
+    const credit = Math.max(0, status.quota - status.used) + (status.extra ?? 0);
+    res.json(status.reason && credit === 0
       ? { ok: false, error: status.reason }
-      : { ok: true, credit: Math.max(0, status.quota - status.used) });
+      : { ok: true, credit });
     return;
   }
   const result = await getPanelCredit();
