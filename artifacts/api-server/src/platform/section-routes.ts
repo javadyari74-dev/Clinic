@@ -21,14 +21,20 @@ import { LOCKED_MESSAGE } from "./features";
 import {
   MAX_PHOTOS_PER_FIELD,
   PHOTO_NAME,
+  SECTION_TEMPLATES,
   applyFormulas,
+  deleteSection,
   getSection,
+  listSections,
+  normalizeSection,
   normalizeValues,
+  saveSection,
   sectionAccess,
   sectionsForTenant,
   valueText,
   type CustomSection,
 } from "./sections";
+import { FORM_LINK_DAYS, createFormLink, publicBaseUrl, publicFields } from "./forms";
 import { getTenant } from "./tenants";
 import { recordSmsVars } from "./section-reminders";
 
@@ -36,7 +42,7 @@ const router: IRouter = Router();
 
 export const sectionPermission = (key: string) => `cs:${key}`;
 
-function filesDir(): string {
+export function filesDir(): string {
   return path.join(path.dirname(currentDbPath()), "files");
 }
 
@@ -736,6 +742,111 @@ router.post("/custom-sections/:key/records/:id/sms", async (req, res) => {
   res.json({ ok: true, text });
 });
 
+// لینک فرم آنلاین برای یک بیمار (یک‌بارمصرف، ۷ روز)؛ با sms: true برایش پیامک هم می‌شود
+router.post("/custom-sections/:key/form-links", async (req, res) => {
+  const section = await openSection(req, res);
+  if (!section) return;
+  if (section.patientLink === "none") return void res.status(400).json({ message: "فرم آنلاین فقط برای بخش‌هایی است که به بیمار وصل‌اند" });
+  if (publicFields(section.fields).filter((f) => f.type !== "info" && f.type !== "formula").length === 0) {
+    return void res.status(400).json({ message: "این بخش فیلدی ندارد که بیمار خودش پر کند" });
+  }
+  const patientId = Math.round(Number(req.body?.patientId));
+  const p = patientId > 0
+    ? await db.select({ id: patientsTable.id, name: patientsTable.name, phone: patientsTable.phone }).from(patientsTable).where(eq(patientsTable.id, patientId)).get()
+    : undefined;
+  if (!p) return void res.status(400).json({ message: "بیمار را انتخاب کنید" });
+  const tenantId = currentTenantId()!;
+  const tenant = await getTenant(tenantId);
+  const link = await createFormLink(tenantId, section.key, p.id, req.jwtUser?.username ?? null);
+  const url = `${await publicBaseUrl(req, req.body?.origin)}/f/${link.token}`;
+  let sms: { ok: boolean; error?: string } | null = null;
+  if (req.body?.sms) {
+    const user = await currentAccess(req);
+    if (!user || !userHasPermission(user, "sms")) sms = { ok: false, error: "برای فرستادن پیامک، دسترسی «پیامک» لازم است" };
+    else if (!p.phone) sms = { ok: false, error: "شمارهٔ موبایل بیمار ثبت نشده است" };
+    else {
+      const text = `${p.name} عزیز، لطفاً فرم «${section.name}» را پر کنید:\n${url}\n${tenant?.name ?? ""}`;
+      sms = await sendSms({ to: p.phone, text, eventType: "manual", recipientName: p.name, patientId: p.id });
+    }
+  }
+  res.status(201).json({ url, expiresAt: link.expires_at, days: FORM_LINK_DAYS, sms });
+});
+
+// ── بخش‌هایی که خود مطب می‌سازد (مدیر مطب، با امکان «ساخت بخش» در اشتراک) ──
+const MAX_CLINIC_SECTIONS = 15;
+
+async function clinicOwnSections(tenantId: number): Promise<CustomSection[]> {
+  return (await listSections()).filter((s) => s.ownerTenantId === tenantId);
+}
+
+function clinicAdmin(req: Request, res: Response): number | null {
+  const tenantId = currentTenantId();
+  if (tenantId === null || req.jwtUser?.role !== "admin") {
+    res.status(403).json({ message: "فقط مدیر مطب می‌تواند بخش بسازد" });
+    return null;
+  }
+  return tenantId;
+}
+
+/** A clinic's section always belongs to that clinic alone, whatever the form sent. */
+function asClinicSection(body: Record<string, unknown>, tenantId: number, existing?: CustomSection) {
+  const s = normalizeSection({ ...body, plans: null, tenantIds: [tenantId] }, existing);
+  return { ...s, plans: null, tenantIds: [tenantId], ownerTenantId: tenantId };
+}
+
+router.get("/clinic-sections", async (req, res) => {
+  const tenantId = clinicAdmin(req, res);
+  if (tenantId === null) return;
+  res.json({ sections: await clinicOwnSections(tenantId), templates: SECTION_TEMPLATES, max: MAX_CLINIC_SECTIONS });
+});
+
+router.post("/clinic-sections", async (req, res) => {
+  const tenantId = clinicAdmin(req, res);
+  if (tenantId === null) return;
+  const own = await clinicOwnSections(tenantId);
+  if (own.length >= MAX_CLINIC_SECTIONS) return void res.status(400).json({ message: `هر مطب حداکثر ${MAX_CLINIC_SECTIONS} بخش می‌تواند بسازد` });
+  try {
+    const s = asClinicSection({ ...(req.body ?? {}), sortOrder: 100 + own.length }, tenantId);
+    await saveSection(s);
+    res.status(201).json(await getSection(s.key));
+  } catch (err) {
+    res.status(400).json({ message: (err as Error).message });
+  }
+});
+
+router.put("/clinic-sections/:key", async (req, res) => {
+  const tenantId = clinicAdmin(req, res);
+  if (tenantId === null) return;
+  const existing = await getSection(String(req.params.key));
+  if (!existing || existing.ownerTenantId !== tenantId) return void res.status(404).json({ message: "پیدا نشد" });
+  try {
+    const s = asClinicSection({ ...(req.body ?? {}), sortOrder: existing.sortOrder }, tenantId, existing);
+    await saveSection(s);
+    res.json(await getSection(s.key));
+  } catch (err) {
+    res.status(400).json({ message: (err as Error).message });
+  }
+});
+
+router.delete("/clinic-sections/:key", async (req, res) => {
+  const tenantId = clinicAdmin(req, res);
+  if (tenantId === null) return;
+  const existing = await getSection(String(req.params.key));
+  if (!existing || existing.ownerTenantId !== tenantId) return void res.status(404).json({ message: "پیدا نشد" });
+  // رکوردها و عکس‌های این بخش هم پاک می‌شوند (کالاهای مصرفی به انبار برنمی‌گردند)
+  const rows = await db.select({ data: customRecordsTable.data }).from(customRecordsTable).where(eq(customRecordsTable.sectionKey, existing.key)).all();
+  for (const r of rows) {
+    try {
+      removeFiles(photosIn(existing, JSON.parse(r.data)));
+    } catch {
+      /* empty */
+    }
+  }
+  await db.delete(customRecordsTable).where(eq(customRecordsTable.sectionKey, existing.key));
+  await deleteSection(existing.key);
+  res.status(204).end();
+});
+
 // خروجی اکسل (CSV با BOM تا اکسل فارسی را درست نشان دهد)
 // تغییر سریع وضعیت یا مسئول (از تابلو)
 router.patch("/custom-sections/:key/records/:id/state", async (req, res) => {
@@ -929,7 +1040,7 @@ router.get("/custom-records/by-patient/:patientId", async (req, res) => {
 
 // ── Photos ─────────────────────────────────────────────────────────────────────
 // عکس‌ها در مرورگر کوچک و فشرده می‌شوند (حدود ۲۰۰ کیلوبایت) و اینجا فقط نوع فایل بررسی می‌شود.
-function sniffImage(buf: Buffer): "jpg" | "png" | "webp" | null {
+export function sniffImage(buf: Buffer): "jpg" | "png" | "webp" | null {
   if (buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return "jpg";
   if (buf.length > 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return "png";
   if (buf.length > 12 && buf.subarray(0, 4).toString("ascii") === "RIFF" && buf.subarray(8, 12).toString("ascii") === "WEBP") return "webp";

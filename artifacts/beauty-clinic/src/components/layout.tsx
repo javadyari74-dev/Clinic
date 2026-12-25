@@ -31,8 +31,7 @@ import {
   Lock,
   Crown,
   X,
-  Megaphone,
-} from "lucide-react";
+  Megaphone, Blocks } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { customFetch } from "@workspace/api-client-react";
 import { cn } from "@/lib/utils";
@@ -62,6 +61,8 @@ export interface NavItem {
   menuKey?: string;
   /** Custom section locked by the clinic's plan */
   lockedSection?: boolean;
+  /** Plan feature this page needs (when it isn't the permission's) */
+  feature?: string;
 }
 
 // ترتیب بخش‌های منو؛ کاربر می‌تواند هر بخش را باز/بسته کند (در همین مرورگر به خاطر سپرده می‌شود)
@@ -103,6 +104,7 @@ export const navItems: NavItem[] = [
   { href: "/staff", label: "کارمندان", icon: UserCircle, group: "admin", permission: "staff" },
   { href: "/backup", label: "پشتیبان‌گیری", icon: Database, group: "admin", permission: "backup" },
   { href: "/users", label: "مدیریت کاربران", icon: UserCog, group: "admin", adminOnly: true },
+  { href: "/my-sections", label: "ساخت بخش ویژه", icon: Blocks, group: "admin", adminOnly: true, onlineOnly: true, feature: "section_builder" },
   { href: "/subscription", label: "اشتراک و حساب مطب", icon: Crown, group: "admin", adminOnly: true, onlineOnly: true },
   { href: "/client-errors", label: "گزارش‌های خطا", icon: Bug, group: "admin", adminOnly: true },
   { href: "/activity-log", label: "تاریخچهٔ تغییرات", icon: History, group: "admin", adminOnly: true },
@@ -266,7 +268,7 @@ export function Layout({ children }: { children: ReactNode }) {
   const renderItem = (item: NavItem) => {
     const Icon = item.icon;
     const isActive = isActivePath(location, item.href);
-    const locked = item.lockedSection || isLocked(item.permission ? PERMISSION_FEATURE[item.permission] : undefined);
+    const locked = item.lockedSection || isLocked(item.feature ?? (item.permission ? PERMISSION_FEATURE[item.permission] : undefined));
     return (
       <Link
         key={item.href}

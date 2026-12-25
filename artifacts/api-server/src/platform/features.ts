@@ -43,6 +43,7 @@ export const FEATURE_RULES: FeatureRule[] = [
   { pattern: "/backup", feature: "backup" },
   { pattern: "/patients/export", feature: "backup" },
   { pattern: "/users", methods: ["POST"], feature: "multi_user" },
+  { pattern: "/clinic-sections", feature: "section_builder" },
 ];
 
 export function featureFor(method: string, path: string): string | null {

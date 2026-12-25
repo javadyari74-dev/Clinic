@@ -44,6 +44,8 @@ const ClientErrors = lazy(pageLoaders.clientErrors);
 const ActivityLog = lazy(pageLoaders.activityLog);
 const Subscription = lazy(pageLoaders.subscription);
 const PlatformAdmin = lazy(pageLoaders.platformAdmin);
+const PublicForm = lazy(() => import("@/pages/public-form"));
+const ClinicSections = lazy(pageLoaders.clinicSections);
 const CustomSection = lazy(pageLoaders.customSection);
 
 function PageFallback() {
@@ -153,6 +155,17 @@ function Router() {
       queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== "/api/platform/info" });
     }
   }, [user]);
+
+  // فرم آنلاین بیمار: بدون ورود
+  if (location.startsWith("/f/")) {
+    return (
+      <Suspense fallback={<PageFallback />}>
+        <Switch>
+          <Route path="/f/:token" component={PublicForm} />
+        </Switch>
+      </Suspense>
+    );
+  }
 
   // پنل مدیر سامانه (نسخهٔ آنلاین): ورود جدا از کاربران مطب‌ها
   if (location === "/platform-admin" || location.startsWith("/platform-admin/")) {
@@ -282,6 +295,11 @@ function Router() {
             <Route path="/users">
               <Protected adminOnly>
                 <Users />
+              </Protected>
+            </Route>
+            <Route path="/my-sections">
+              <Protected adminOnly>
+                <ClinicSections />
               </Protected>
             </Route>
             <Route path="/client-errors">

@@ -280,6 +280,14 @@ export async function uploadPhoto(file: File): Promise<string> {
   return data.name;
 }
 
+/** Online patient form: uploads with the form's link instead of a login. */
+export async function uploadFormImage(token: string, body: Blob): Promise<string> {
+  const res = await fetch(`${API_BASE}/api/platform/forms/${token}/files`, { method: "POST", headers: { "Content-Type": body.type || "image/jpeg" }, body });
+  const data = (await res.json().catch(() => ({}))) as { name?: string; message?: string };
+  if (!res.ok || !data.name) throw new Error(data.message || "آپلود عکس انجام نشد");
+  return data.name;
+}
+
 /** Uploads an image as it is (e.g. a PNG signature), without compressing. */
 export async function uploadImageBlob(blob: Blob): Promise<string> {
   const res = await fetch(`${API_BASE}/api/custom-files`, {

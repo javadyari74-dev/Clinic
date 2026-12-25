@@ -1,6 +1,6 @@
 // Plans and the features each one unlocks. The platform owner edits plans
 // in the admin panel; these are only the starting values.
-import { q, q1, exec } from "./store";
+import { q, q1, exec, getPlatformSetting, setPlatformSetting } from "./store";
 
 export interface FeatureDef {
   key: string;
@@ -28,7 +28,16 @@ export const FEATURES: FeatureDef[] = [
   { key: "loyalty", label: "باشگاه مشتریان" },
   { key: "surveys", label: "نظرسنجی" },
   { key: "multi_user", label: "چند کاربر (حساب برای کارمندان)" },
+  { key: "section_builder", label: "ساخت بخش ویژه توسط خود مطب" },
+  { key: "online_booking", label: "نوبت‌دهی آنلاین (صفحهٔ رزرو)" },
+  { key: "packages", label: "پکیج جلسات پیش‌پرداخت" },
+  { key: "payroll", label: "حضور و غیاب و حقوق کارمندان" },
+  { key: "leads", label: "پیگیری مشتریان بالقوه (اینستاگرام/تلفن)" },
+  { key: "campaigns", label: "پیامک هدفمند (کمپین)" },
 ];
+
+/** Features added after launch: switched on once in every paid plan that existed before them. */
+const LATER_FEATURES = ["section_builder", "online_booking", "packages", "payroll", "leads", "campaigns"];
 
 export const FEATURE_KEYS = new Set(FEATURES.map((f) => f.key));
 export const CORE_FEATURES = FEATURES.filter((f) => f.core).map((f) => f.key);
@@ -134,8 +143,25 @@ function fromRow(r: PlanRow): Plan {
 
 export async function seedDefaultPlans(): Promise<void> {
   const existing = await q1<{ n: number }>("SELECT COUNT(*) AS n FROM plans");
-  if (Number(existing?.n ?? 0) > 0) return;
-  for (const p of DEFAULT_PLANS) await savePlan(p);
+  if (Number(existing?.n ?? 0) === 0) {
+    for (const p of DEFAULT_PLANS) await savePlan(p);
+    await setPlatformSetting("features_added", JSON.stringify(LATER_FEATURES));
+    return;
+  }
+  // امکانات تازه یک بار به پلن‌های پولی موجود اضافه می‌شوند (بعد از آن، مدیر سامانه تصمیم می‌گیرد)
+  let done: string[] = [];
+  try {
+    done = JSON.parse((await getPlatformSetting("features_added")) ?? "[]");
+  } catch {
+    /* none yet */
+  }
+  const todo = LATER_FEATURES.filter((k) => !done.includes(k));
+  if (todo.length === 0) return;
+  for (const p of await listPlans()) {
+    if (p.isFree) continue;
+    await savePlan({ ...p, features: [...p.features, ...todo] });
+  }
+  await setPlatformSetting("features_added", JSON.stringify([...done, ...todo]));
 }
 
 export async function listPlans(): Promise<Plan[]> {

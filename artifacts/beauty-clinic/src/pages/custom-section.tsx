@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useParams, Link } from "wouter";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { customFetch } from "@workspace/api-client-react";
-import { Camera, ChevronLeft, ChevronRight, Download, Lock, MessageSquare, Minus, Pencil, Plus, Printer, Search, Trash2, X } from "lucide-react";
+import { Camera, ChevronLeft, ChevronRight, Copy, Download, Link2, Lock, MessageSquare, Minus, Pencil, Plus, Printer, Search, Trash2, X } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -60,10 +60,16 @@ interface SectionOptions {
   canSms?: boolean;
 }
 
-interface FieldCtx {
+export interface FieldCtx {
   options?: SectionOptions;
   data: Record<string, unknown>;
   section: ClinicSection;
+  /** فرم آنلاین بیمار: آپلود و نمایش عکس بدون ورود */
+  files?: {
+    photo: (f: File) => Promise<string>;
+    blob: (b: Blob) => Promise<string>;
+    image: (name: string, className: string) => ReactNode;
+  };
 }
 
 const fmt = (n: number) => toPersianDigits(Math.round(n).toLocaleString("en-US"));
@@ -118,7 +124,7 @@ function useSectionOptions(section: ClinicSection | undefined, enabled: boolean)
   });
 }
 
-function FieldInput({ field, value, onChange, ctx }: { field: SectionField; value: unknown; onChange: (v: unknown) => void; ctx: FieldCtx }) {
+export function FieldInput({ field, value, onChange, ctx }: { field: SectionField; value: unknown; onChange: (v: unknown) => void; ctx: FieldCtx }) {
   const { toast } = useToast();
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(0);
@@ -132,8 +138,8 @@ function FieldInput({ field, value, onChange, ctx }: { field: SectionField; valu
           <SignaturePad
             value={typeof value === "string" ? value : null}
             onChange={(n) => onChange(n)}
-            upload={uploadImageBlob}
-            renderImage={(n) => <AuthImage name={n} className="mx-auto h-28 object-contain" />}
+            upload={ctx.files?.blob ?? uploadImageBlob}
+            renderImage={(n) => (ctx.files ? ctx.files.image(n, "mx-auto h-28 object-contain") : <AuthImage name={n} className="mx-auto h-28 object-contain" />)}
           />
         </div>
       );
@@ -453,7 +459,7 @@ function FieldInput({ field, value, onChange, ctx }: { field: SectionField; valu
         const names: string[] = [];
         for (const f of list) {
           try {
-            names.push(await uploadPhoto(f));
+            names.push(await (ctx.files?.photo ?? uploadPhoto)(f));
           } catch (err) {
             toast({ title: "عکس آپلود نشد", description: err instanceof Error ? err.message : undefined, variant: "destructive" });
           }
@@ -466,7 +472,7 @@ function FieldInput({ field, value, onChange, ctx }: { field: SectionField; valu
         <div className="flex flex-wrap gap-2">
           {arr.map((n) => (
             <div key={n} className="relative">
-              <AuthImage name={n} className="h-20 w-20 rounded-xl border object-cover" />
+              {ctx.files ? ctx.files.image(n, "h-20 w-20 rounded-xl border object-cover") : <AuthImage name={n} className="h-20 w-20 rounded-xl border object-cover" />}
               <button
                 type="button"
                 onClick={() => onChange(arr.filter((x) => x !== n))}
@@ -711,6 +717,61 @@ async function printRecord(section: ClinicSection, record: CustomRecord, clinicN
   w.document.close();
 }
 
+const PUBLIC_TYPES = new Set(["text", "textarea", "number", "date", "select", "multiselect", "checkbox", "photo", "phone", "signature", "table", "bodymap"]);
+
+/** One-time link to this section's form for a patient to fill in at home (sent by SMS or copied). */
+function FormLinkDialog({ section, open, onClose }: { section: ClinicSection; open: boolean; onClose: () => void }) {
+  const { toast } = useToast();
+  const [patientId, setPatientId] = useState<number | null>(null);
+  const [url, setUrl] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (open) { setUrl(null); setPatientId(null); } }, [open]);
+  const make = async (sms: boolean) => {
+    if (!patientId) return;
+    setBusy(true);
+    try {
+      const r = await customFetch<{ url: string; sms: { ok: boolean; error?: string } | null }>(`/api/custom-sections/${section.key}/form-links`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ patientId, sms, origin: window.location.origin.startsWith("http") ? window.location.origin : undefined }),
+      });
+      setUrl(r.url);
+      if (sms) {
+        if (r.sms?.ok) toast({ title: "لینک فرم پیامک شد" });
+        else toast({ title: "لینک ساخته شد ولی پیامک نرفت", description: r.sms?.error, variant: "destructive" });
+      }
+    } catch (err) {
+      toast({ title: "ساخته نشد", description: apiErrorMessage(err), variant: "destructive" });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const fields = section.fields.filter((f) => PUBLIC_TYPES.has(f.type));
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-w-md">
+        <DialogHeader><DialogTitle>فرم آنلاین «{section.name}»</DialogTitle></DialogHeader>
+        <p className="text-xs leading-6 text-muted-foreground">
+          بیمار با این لینک، بدون ورود، فرم را روی گوشی خودش پر می‌کند و رکورد در پرونده‌اش ثبت می‌شود. لینک یک بار مصرف است و ۷ روز اعتبار دارد.
+          {fields.length < section.fields.filter((f) => f.type !== "info").length && " فیلدهای قیمت، خدمت، کارمند، انبار، پرداخت و نوبت به بیمار نشان داده نمی‌شوند."}
+        </p>
+        <PatientSearchSelect value={patientId} onChange={(id) => { setPatientId(id ?? null); setUrl(null); }} />
+        {url ? (
+          <div className="space-y-2 rounded-xl border bg-muted/40 p-2">
+            <div dir="ltr" className="break-all text-left text-xs">{url}</div>
+            <Button size="sm" variant="outline" onClick={() => { void navigator.clipboard?.writeText(url); toast({ title: "لینک کپی شد" }); }}>
+              <Copy className="h-4 w-4" /> کپی لینک
+            </Button>
+          </div>
+        ) : null}
+        <DialogFooter className="gap-2">
+          <Button variant="outline" disabled={!patientId || busy} onClick={() => void make(false)}><Link2 className="h-4 w-4" /> فقط ساخت لینک</Button>
+          <Button disabled={!patientId || busy} onClick={() => void make(true)}><MessageSquare className="h-4 w-4" /> پیامک به بیمار</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function RecordSmsDialog({ section, record, open, onClose }: { section: ClinicSection; record: CustomRecord; open: boolean; onClose: () => void }) {
   const { toast } = useToast();
   const templates = section.smsTemplates ?? [];
@@ -931,6 +992,7 @@ export default function CustomSectionPage() {
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [view, setView] = useState<"list" | "board" | "report">("list");
+  const [formLinkOpen, setFormLinkOpen] = useState(false);
   const [statusFilter, setStatusFilter] = useState("");
   const actions = useRecordActions(section);
   const opts = useSectionOptions(section, Boolean(section?.workflow?.assign && section.allowed && !section.locked));
@@ -989,6 +1051,9 @@ export default function CustomSectionPage() {
             >
               <Download className="h-4 w-4" /> <span className="hidden sm:inline">خروجی اکسل</span>
             </Button>
+            {section.patientLink !== "none" && section.fields.some((f) => PUBLIC_TYPES.has(f.type)) && (
+              <Button variant="outline" aria-label="فرم آنلاین" title="فرم آنلاین برای بیمار" onClick={() => setFormLinkOpen(true)}><Link2 className="h-4 w-4" /> <span className="hidden sm:inline">فرم آنلاین</span></Button>
+            )}
             <Button onClick={() => actions.setEditing("new")}><Plus className="h-4 w-4" /> ثبت جدید</Button>
           </>
         }
@@ -1091,6 +1156,7 @@ export default function CustomSectionPage() {
         onClose={() => actions.setEditing(null)}
       />
       {actions.dialogs}
+      <FormLinkDialog section={section} open={formLinkOpen} onClose={() => setFormLinkOpen(false)} />
     </div>
   );
 }

@@ -110,6 +110,8 @@ export interface SectionExtra {
   /** متن‌های آمادهٔ پیامک دستی از هر رکورد */
   smsTemplates: SmsTemplate[];
   aftercare: SectionAftercare | null;
+  /** بخشی که خود مطب ساخته (فقط همان مطب می‌بیند و ویرایش می‌کند) */
+  ownerTenantId: number | null;
 }
 
 export interface CustomSection {
@@ -130,6 +132,7 @@ export interface CustomSection {
   dashboard: boolean;
   smsTemplates: SmsTemplate[];
   aftercare: SectionAftercare | null;
+  ownerTenantId: number | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -212,7 +215,7 @@ function fromRow(r: SectionRow): CustomSection {
 
 function extraOf(raw: string | null): SectionExtra {
   const e = parseJson<Partial<SectionExtra>>(raw, {});
-  return { workflow: e.workflow ?? null, dashboard: Boolean(e.dashboard), smsTemplates: Array.isArray(e.smsTemplates) ? e.smsTemplates : [], aftercare: e.aftercare ?? null };
+  return { workflow: e.workflow ?? null, dashboard: Boolean(e.dashboard), smsTemplates: Array.isArray(e.smsTemplates) ? e.smsTemplates : [], aftercare: e.aftercare ?? null, ownerTenantId: typeof e.ownerTenantId === "number" ? e.ownerTenantId : null };
 }
 
 function normalizeSmsTemplates(raw: unknown): SmsTemplate[] {
@@ -438,6 +441,7 @@ export function normalizeSection(input: Record<string, unknown>, existing?: Cust
     dashboard: Boolean(input.dashboard),
     smsTemplates,
     aftercare,
+    ownerTenantId: existing?.ownerTenantId ?? null,
   };
 }
 
@@ -452,7 +456,7 @@ export async function saveSection(s: Omit<CustomSection, "createdAt" | "updatedA
     [
       s.key, s.name, s.icon, s.color, s.description, JSON.stringify(s.fields), s.patientLink,
       s.plans ? JSON.stringify(s.plans) : null, s.tenantIds ? JSON.stringify(s.tenantIds) : null, s.sortOrder, s.active ? 1 : 0,
-      JSON.stringify({ workflow: s.workflow, dashboard: s.dashboard, smsTemplates: s.smsTemplates, aftercare: s.aftercare } satisfies SectionExtra),
+      JSON.stringify({ workflow: s.workflow, dashboard: s.dashboard, smsTemplates: s.smsTemplates, aftercare: s.aftercare, ownerTenantId: s.ownerTenantId } satisfies SectionExtra),
     ],
   );
 }

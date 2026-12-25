@@ -49,7 +49,8 @@ const fail = (err: unknown) => ({ message: err instanceof Error ? err.message : 
 
 // ── Custom sections ─────────────────────────────────────────────────────────────
 router.get("/platform-admin/sections", guard, async (_req, res) => {
-  res.json({ sections: await listSections(), templates: SECTION_TEMPLATES, icons: SECTION_ICONS, fieldTypes: FIELD_TYPES });
+  // بخش‌هایی که خود مطب‌ها ساخته‌اند اینجا نیستند
+  res.json({ sections: (await listSections()).filter((s) => s.ownerTenantId === null), templates: SECTION_TEMPLATES, icons: SECTION_ICONS, fieldTypes: FIELD_TYPES });
 });
 
 router.post("/platform-admin/sections", guard, async (req, res) => {

@@ -66,6 +66,7 @@ beforeAll(async () => {
   app.use(express.json({ limit: "10mb" }));
   app.use("/api", resolveClinic);
   app.use("/api", platformRouter);
+  app.use("/api", (await import("../src/platform/form-routes")).default);
   app.use("/api", (await import("../src/platform/extras-routes")).default);
   app.use("/api", admin.default);
   app.use("/api", router);
@@ -563,6 +564,79 @@ describe("product sales, expenses and SMS from sections", () => {
     await tenantsMod.withClinic(tenantId, () => runSectionReminders(at));
     expect(panelCalls.slice(again).some((c) => JSON.stringify(c.body).includes("پس از تزریق امروز"))).toBe(false);
     for (const sec of [sale, exp, inj]) await api("DELETE", `/platform-admin/sections/${sec.key}`, undefined, admin);
+  });
+});
+
+describe("online patient forms and clinic-built sections", () => {
+  it("sends a one-time form link the patient fills in without signing in", async () => {
+    const tpls = (await api("GET", "/platform-admin/sections", undefined, admin)).body.templates;
+    const consent = tpls.find((t: any) => t.id === "consent");
+    // شرط نمایش با برچسب نوشته شده؛ مثل سازنده به کلید تبدیل می‌شود
+    const fields = consent.fields.map((f: any, i: number) => ({ ...f, key: `f_${String(i).padStart(8, "0")}` }));
+    for (const f of fields) if (f.showIf) f.showIf = { ...f.showIf, field: fields.find((x: any) => x.label === f.showIf.field).key };
+    const sec = (await api("POST", "/platform-admin/sections", { ...consent, fields }, admin)).body;
+    const fk = (label: string) => sec.fields.find((f: any) => f.label === label).key;
+
+    const made = await api("POST", `/custom-sections/${sec.key}/form-links`, { patientId, origin: "https://clinic.example" }, clinic.token);
+    expect(made.status).toBe(201);
+    expect(made.body.url).toMatch(/^https:\/\/clinic\.example\/f\/[A-Za-z0-9_-]{20,}$/);
+    const token = made.body.url.split("/f/")[1];
+    const form = await api("GET", `/platform/forms/${token}`);
+    expect(form.body.message).toBeUndefined();
+    expect(form.body.patientName).toBe("سارا رضایی");
+    // خدمت (قیمت‌دار) به بیمار نشان داده نمی‌شود
+    expect(form.body.section.fields.some((f: any) => f.type === "service")).toBe(false);
+    expect(form.body.section.fields.some((f: any) => f.type === "signature")).toBe(true);
+
+    // عکس امضا فقط با همین لینک؛ نام ساختگی پذیرفته نیست
+    const up = await raw("POST", `/platform/forms/${token}/files`, JPEG);
+    expect(up.status).toBe(201);
+    expect((await api("POST", `/platform/forms/${token}`, { data: { [fk("امضای مراجع")]: "a".repeat(32) + ".jpg" } })).status).toBe(400);
+    // پرسش شرطی پنهان، اگر فرستاده شود، ذخیره نمی‌شود
+    const ok = await api("POST", `/platform/forms/${token}`, {
+      data: { [fk("بیماری زمینه‌ای دارید؟")]: true, [fk("کدام بیماری؟")]: "دیابت", [fk("نوع حساسیت")]: "پنی‌سیلین", [fk("امضای مراجع")]: up.body.name },
+    });
+    expect(ok.status).toBe(201);
+    expect((await api("GET", `/platform/forms/${token}`)).status).toBe(410);
+    expect((await api("POST", `/platform/forms/${token}`, { data: {} })).status).toBe(410);
+    const recs = (await api("GET", `/custom-sections/${sec.key}/records?patientId=${patientId}`, undefined, clinic.token)).body.data;
+    expect(recs).toHaveLength(1);
+    expect(recs[0].createdBy).toBe("فرم آنلاین بیمار");
+    expect(recs[0].data[fk("کدام بیماری؟")]).toBe("دیابت");
+    expect(recs[0].data[fk("نوع حساسیت")]).toBeUndefined();
+    expect((await api("GET", "/platform/forms/not-a-real-token-at-all-xx")).status).toBe(404);
+    await api("DELETE", `/platform-admin/sections/${sec.key}`, undefined, admin);
+  });
+
+  it("lets the clinic manager build sections only for their own clinic", async () => {
+    const tpl = (await api("GET", "/clinic-sections", undefined, clinic.token)).body.templates.find((t: any) => t.id === "tasks");
+    const mine = await api("POST", "/clinic-sections", { ...tpl, plans: ["free"], tenantIds: [1, 2, 3] }, clinic.token);
+    expect(mine.status).toBe(201);
+    expect(mine.body).toMatchObject({ tenantIds: [tenantId], plans: null, ownerTenantId: tenantId });
+    expect((await api("GET", "/clinic-sections", undefined, clinic.token)).body.sections).toHaveLength(1);
+    expect((await api("GET", "/custom-sections", undefined, clinic.token)).body.some((s: any) => s.key === mine.body.key)).toBe(true);
+    // در فهرست مدیر سامانه نیست، و بخش‌های سامانه را مطب نمی‌تواند ویرایش کند
+    expect((await api("GET", "/platform-admin/sections", undefined, admin)).body.sections.some((s: any) => s.key === mine.body.key)).toBe(false);
+    const sys = (await api("POST", "/platform-admin/sections", { ...tpl, name: "بخش سامانه" }, admin)).body;
+    expect((await api("PUT", `/clinic-sections/${sys.key}`, { ...tpl, name: "دزدی" }, clinic.token)).status).toBe(404);
+    expect((await api("DELETE", `/clinic-sections/${sys.key}`, undefined, clinic.token)).status).toBe(404);
+    await api("DELETE", `/platform-admin/sections/${sys.key}`, undefined, admin);
+    // کارمند نمی‌تواند بخش بسازد
+    await api("POST", "/users", { username: "builder", password: "pass1234", role: "staff", permissions: ["patients"] }, clinic.token);
+    const staffTok = (await api("POST", "/auth/login", { clinicCode: clinic.clinic.code, username: "builder", password: "pass1234" })).body.token;
+    expect((await api("POST", "/clinic-sections", tpl, staffTok)).status).toBe(403);
+
+    const fk = mine.body.fields.find((f: any) => f.label === "عنوان کار").key;
+    await api("POST", `/custom-sections/${mine.body.key}/records`, { data: { [fk]: "سفارش" } }, clinic.token);
+    const edited = await api("PUT", `/clinic-sections/${mine.body.key}`, { ...mine.body, name: "کارهای پذیرش" }, clinic.token);
+    expect(edited.body.name).toBe("کارهای پذیرش");
+    expect((await api("DELETE", `/clinic-sections/${mine.body.key}`, undefined, clinic.token)).status).toBe(204);
+    expect((await api("GET", "/clinic-sections", undefined, clinic.token)).body.sections).toHaveLength(0);
+
+    // بدون امکان «ساخت بخش» در اشتراک بسته است
+    await api("PUT", `/platform-admin/tenants/${tenantId}`, { planKey: "free" }, admin);
+    expect((await api("GET", "/clinic-sections", undefined, clinic.token)).status).toBe(402);
+    await api("PUT", `/platform-admin/tenants/${tenantId}`, { planKey: "pro_monthly", extendDays: 30 }, admin);
   });
 });
 

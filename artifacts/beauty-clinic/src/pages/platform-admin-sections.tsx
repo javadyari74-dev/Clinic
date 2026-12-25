@@ -130,14 +130,18 @@ function toBody(d: Draft) {
   return { ...d, fields: d.fields.map((f) => ({ ...f, key: f.key.startsWith("tmp_") ? undefined : f.key })) };
 }
 
-export function SectionsTab({ api }: { api: AdminApi }) {
+/**
+ * The builder. `clinic`: a clinic manager building sections for their own clinic only
+ * (no order, copies, plans or clinics to choose; api maps "/sections" to /api/clinic-sections).
+ */
+export function SectionsTab({ api, clinic = false }: { api: AdminApi; clinic?: boolean }) {
   const { toast } = useToast();
   const qc = useQueryClient();
   const data = useQuery({
-    queryKey: ["pa", "sections"],
-    queryFn: () => api.call<{ sections: AdminSection[]; templates: Template[] }>("/sections"),
+    queryKey: ["pa", "sections", clinic],
+    queryFn: () => api.call<{ sections: AdminSection[]; templates: Template[]; max?: number }>("/sections"),
   });
-  const usage = useQuery({ queryKey: ["pa", "sections-usage"], queryFn: () => api.call<Record<string, number>>("/sections-usage") });
+  const usage = useQuery({ queryKey: ["pa", "sections-usage"], queryFn: () => api.call<Record<string, number>>("/sections-usage"), enabled: !clinic });
   const [editing, setEditing] = useState<Draft | null>(null);
   const [picking, setPicking] = useState(false);
   const [deleting, setDeleting] = useState<AdminSection | null>(null);
@@ -145,6 +149,7 @@ export function SectionsTab({ api }: { api: AdminApi }) {
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ["pa", "sections"] });
     void qc.invalidateQueries({ queryKey: ["pa", "sections-usage"] });
+    if (clinic) void qc.invalidateQueries({ queryKey: ["/api/custom-sections"] });
   };
 
   async function move(i: number, dir: -1 | 1) {
@@ -183,9 +188,11 @@ export function SectionsTab({ api }: { api: AdminApi }) {
     <div className="flex h-full flex-col gap-3">
       <div className="flex items-start justify-between gap-2">
         <p className="text-sm text-muted-foreground">
-          بخش‌هایی که این‌جا می‌سازید در منوی «بخش‌های ویژه» همهٔ مطب‌ها (یا پلن/مطب‌هایی که انتخاب کنید) دیده می‌شوند.
+          {clinic
+            ? `بخش‌هایی که این‌جا می‌سازید فقط در منوی «بخش‌های ویژه» همین مطب دیده می‌شوند. دسترسی کارمندان را از صفحهٔ «کاربران» بدهید.${data.data?.max ? ` (حداکثر ${fa(data.data.max)} بخش)` : ""}`
+            : "بخش‌هایی که این‌جا می‌سازید در منوی «بخش‌های ویژه» همهٔ مطب‌ها (یا پلن/مطب‌هایی که انتخاب کنید) دیده می‌شوند."}
         </p>
-        <Button onClick={() => setPicking(true)} className="shrink-0">
+        <Button onClick={() => setPicking(true)} className="shrink-0" disabled={clinic && data.data?.max !== undefined && sections.length >= data.data.max}>
           <Plus className="h-4 w-4" /> بخش جدید
         </Button>
       </div>
@@ -201,7 +208,7 @@ export function SectionsTab({ api }: { api: AdminApi }) {
           const reminders = s.fields.filter((f) => f.reminder?.enabled).length;
           return (
             <div key={s.key} className={cn("flex items-center gap-3 rounded-2xl border bg-card p-3", !s.active && "opacity-60")}>
-              <div className="flex flex-col">
+              <div className={cn("flex flex-col", clinic && "hidden")}>
                 <button type="button" className="rounded p-0.5 hover:bg-muted disabled:opacity-30" disabled={i === 0} onClick={() => move(i, -1)} aria-label="بالا">
                   <ArrowUp className="h-3.5 w-3.5" />
                 </button>
@@ -221,11 +228,11 @@ export function SectionsTab({ api }: { api: AdminApi }) {
                   {reminders > 0 && <Badge variant="outline" className="gap-1"><Bell className="h-3 w-3" />یادآوری</Badge>}
                 </div>
                 <div className="truncate text-xs text-muted-foreground">
-                  {fa(s.fields.length)} فیلد · {fa(usage.data?.[s.key] ?? 0)} رکورد در مطب‌ها
+                  {fa(s.fields.length)} فیلد{clinic ? "" : ` · ${fa(usage.data?.[s.key] ?? 0)} رکورد در مطب‌ها`}
                 </div>
               </div>
               <Switch checked={s.active} onCheckedChange={(on) => toggle(s, on)} aria-label="فعال" />
-              <Button size="icon" variant="ghost" onClick={() => duplicate(s)} title="کپی"><Copy className="h-4 w-4" /></Button>
+              {!clinic && <Button size="icon" variant="ghost" onClick={() => duplicate(s)} title="کپی"><Copy className="h-4 w-4" /></Button>}
               <Button size="icon" variant="ghost" onClick={() => setEditing({ ...s })} title="ویرایش"><Pencil className="h-4 w-4" /></Button>
               <Button size="icon" variant="ghost" className="hidden text-destructive sm:inline-flex" onClick={() => setDeleting(s)} title="حذف"><Trash2 className="h-4 w-4" /></Button>
             </div>
@@ -241,6 +248,7 @@ export function SectionsTab({ api }: { api: AdminApi }) {
       />
       <SectionEditor
         api={api}
+        clinic={clinic}
         draft={editing}
         onClose={() => setEditing(null)}
         onSaved={() => { setEditing(null); refresh(); }}
@@ -250,8 +258,10 @@ export function SectionsTab({ api }: { api: AdminApi }) {
         <DialogContent dir="rtl" className="max-w-sm">
           <DialogHeader><DialogTitle>حذف بخش «{deleting?.name}»</DialogTitle></DialogHeader>
           <p className="text-sm text-muted-foreground">
+            {clinic ? "این بخش و همهٔ رکوردها و عکس‌های ثبت‌شده در آن برای همیشه پاک می‌شود. اگر فقط می‌خواهید موقتاً پنهان شود، «غیرفعال» کنید." : <>
             این بخش از منوی همهٔ مطب‌ها برداشته می‌شود. {fa(usage.data?.[deleting?.key ?? ""] ?? 0)} رکورد ثبت‌شده در مطب‌ها پاک نمی‌شود،
             ولی دیگر دیده نمی‌شود. اگر فقط می‌خواهید موقتاً پنهان شود، «غیرفعال» کنید.
+            </>}
           </p>
           <DialogFooter className="gap-2">
             <Button variant="ghost" onClick={() => setDeleting(null)}>انصراف</Button>
@@ -312,12 +322,14 @@ function TemplatePicker({ open, templates, onClose, onPick }: { open: boolean; t
 
 function SectionEditor({
   api,
+  clinic = false,
   draft,
   onClose,
   onSaved,
   onDelete,
 }: {
   api: AdminApi;
+  clinic?: boolean;
   draft: Draft | null;
   onClose: () => void;
   onSaved: () => void;
@@ -328,8 +340,8 @@ function SectionEditor({
   const [tab, setTab] = useState<"info" | "fields" | "access" | "preview">("info");
   const [openField, setOpenField] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const plans = useQuery({ queryKey: ["pa", "plan-options"], queryFn: () => api.call<PlanOption[]>("/plan-options"), enabled: Boolean(draft) });
-  const tenants = useQuery({ queryKey: ["pa", "tenant-options"], queryFn: () => api.call<TenantOption[]>("/tenant-options"), enabled: Boolean(draft) });
+  const plans = useQuery({ queryKey: ["pa", "plan-options"], queryFn: () => api.call<PlanOption[]>("/plan-options"), enabled: Boolean(draft) && !clinic });
+  const tenants = useQuery({ queryKey: ["pa", "tenant-options"], queryFn: () => api.call<TenantOption[]>("/tenant-options"), enabled: Boolean(draft) && !clinic });
   const [tenantQ, setTenantQ] = useState("");
   useEffect(() => {
     if (draft) {
@@ -373,7 +385,7 @@ function SectionEditor({
   const TABS = [
     { key: "info", label: "مشخصات" },
     { key: "fields", label: `فیلدها (${fa(d.fields.length)})` },
-    { key: "access", label: "دسترسی" },
+    ...(clinic ? [] : [{ key: "access", label: "دسترسی" }] as const),
     { key: "preview", label: "پیش‌نمایش" },
   ] as const;
 
@@ -381,7 +393,7 @@ function SectionEditor({
     <Dialog open={Boolean(draft)} onOpenChange={(o) => !o && onClose()}>
       <DialogContent dir="rtl" className="flex max-h-[94vh] max-w-2xl flex-col gap-3 overflow-hidden p-4 sm:p-6">
         <DialogHeader><DialogTitle>{d.key ? `ویرایش «${d.name}»` : "ساخت بخش"}</DialogTitle></DialogHeader>
-        <div className="grid grid-cols-4 gap-1 rounded-full bg-muted p-1">
+        <div className={cn("grid gap-1 rounded-full bg-muted p-1", clinic ? "grid-cols-3" : "grid-cols-4")}>
           {TABS.map((t) => (
             <button key={t.key} type="button" onClick={() => setTab(t.key)} className={cn("rounded-full py-1 text-xs", tab === t.key ? "bg-background font-bold shadow" : "text-muted-foreground")}>
               {t.label}
