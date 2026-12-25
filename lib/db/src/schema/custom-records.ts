@@ -11,11 +11,15 @@ export const customRecordsTable = sqliteTable(
     sectionKey: text("section_key").notNull(),
     patientId: integer("patient_id"),
     data: text("data").notNull().default("{}"),
+    /** وضعیت در گردش کار بخش (کلید وضعیت) */
+    status: text("status"),
+    /** کارمند مسئول (staff.id) */
+    assigneeId: integer("assignee_id"),
     createdBy: text("created_by"),
     createdAt: integer("created_at").notNull().$defaultFn(() => Math.floor(Date.now() / 1000)),
     updatedAt: integer("updated_at").notNull().$defaultFn(() => Math.floor(Date.now() / 1000)),
   },
-  (t) => [index("custom_records_section_idx").on(t.sectionKey, t.createdAt), index("custom_records_patient_idx").on(t.patientId)],
+  (t) => [index("custom_records_section_idx").on(t.sectionKey, t.createdAt), index("custom_records_patient_idx").on(t.patientId), index("custom_records_status_idx").on(t.sectionKey, t.status)],
 );
 
 export type CustomRecord = typeof customRecordsTable.$inferSelect;

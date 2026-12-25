@@ -18,6 +18,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { PatientSearchSelect } from "@/components/patient-search-select";
 import { BodyMapInput, BodyMapView, SignaturePad, TableInput, TableView, bodyMapSvg, tableHtml } from "@/components/section-fields";
 import { formulaValue, visibleFields } from "@/lib/section-logic";
+import { SectionBoard } from "@/components/section-board";
+import { SectionReport } from "@/components/section-report";
 import { PersianDatePicker } from "@/components/persian-date-picker";
 import { PriceInput } from "@/components/price-input";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
@@ -35,6 +37,7 @@ import {
   uploadImageBlob,
   valueText,
   PAYMENT_METHOD_LABELS,
+  statusStyle,
   type ClinicSection,
   type CustomRecord,
   type LinkedPayment,
@@ -90,7 +93,22 @@ function AddPicker({ placeholder, items, onPick }: { placeholder: string; items:
 const PAGE_SIZE = 12;
 const MAX_PHOTOS = 6;
 
-type Draft = { patientId: number | null; data: Record<string, unknown> };
+type Draft = { patientId: number | null; data: Record<string, unknown>; status?: string | null; assigneeId?: number | null };
+
+function StatusChip({ section, status }: { section: ClinicSection; status?: string | null }) {
+  const st = section.workflow?.statuses.find((x) => x.key === status) ?? section.workflow?.statuses[0];
+  if (!st) return null;
+  return <span className={`inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-[11px] ${statusStyle(st.color).chip}`}>{st.label}</span>;
+}
+
+function useSectionOptions(section: ClinicSection | undefined, enabled: boolean) {
+  return useQuery({
+    queryKey: ["custom-options", section?.key],
+    queryFn: () => customFetch<SectionOptions>(`/api/custom-sections/${section!.key}/options`),
+    enabled: Boolean(section) && enabled,
+    staleTime: 60_000,
+  });
+}
 
 function FieldInput({ field, value, onChange, ctx }: { field: SectionField; value: unknown; onChange: (v: unknown) => void; ctx: FieldCtx }) {
   const { toast } = useToast();
@@ -454,13 +472,8 @@ export function RecordFormDialog({
   const qc = useQueryClient();
   const [draft, setDraft] = useState<Draft>({ patientId: null, data: {} });
   const [busy, setBusy] = useState(false);
-  const needsOptions = section.fields.some((f) => ["service", "staff", "payment", "product", "appointment"].includes(f.type));
-  const options = useQuery({
-    queryKey: ["custom-options", section.key],
-    queryFn: () => customFetch<SectionOptions>(`/api/custom-sections/${section.key}/options`),
-    enabled: open && needsOptions,
-    staleTime: 60_000,
-  });
+  const needsOptions = Boolean(section.workflow?.assign) || section.fields.some((f) => ["service", "staff", "payment", "product", "appointment"].includes(f.type));
+  const options = useSectionOptions(section, open && needsOptions);
   // با عوض شدن خدمت/قیمت، مبلغ پرداختی که هنوز با قیمت قبلی برابر بود هم به‌روز می‌شود
   const setValue = (f: SectionField, v: unknown) =>
     setDraft((d) => {
@@ -477,14 +490,14 @@ export function RecordFormDialog({
   useEffect(() => {
     if (!open) return;
     if (record) {
-      setDraft({ patientId: record.patientId, data: { ...record.data } });
+      setDraft({ patientId: record.patientId, data: { ...record.data }, status: record.status ?? null, assigneeId: record.assigneeId ?? null });
       return;
     }
     // ثبت جدید: تاریخ‌های اجباری (مثل «تاریخ معاینه») از قبل امروز هستند
     const today = new Date(Date.now() + 3.5 * 3600_000).toISOString().slice(0, 10);
     const data: Record<string, unknown> = {};
     for (const f of section.fields) if (f.type === "date" && f.required) data[f.key] = today;
-    setDraft({ patientId: presetPatientId ?? null, data });
+    setDraft({ patientId: presetPatientId ?? null, data, status: section.workflow?.statuses[0]?.key ?? null, assigneeId: null });
   }, [open, record, presetPatientId, section]);
 
   async function save() {
@@ -495,6 +508,8 @@ export function RecordFormDialog({
       const body = { ...draft, data: Object.fromEntries(shown.filter((f) => draft.data[f.key] !== undefined).map((f) => [f.key, draft.data[f.key]])) };
       const saved = await customFetch<CustomRecord>(url, { method: record ? "PUT" : "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } });
       await qc.invalidateQueries({ queryKey: ["custom-records"] });
+      void qc.invalidateQueries({ queryKey: ["custom-stats"] });
+      void qc.invalidateQueries({ queryKey: ["custom-dashboard"] });
       const madeNow = (type: string, id: "paymentId" | "appointmentId") => {
         const f = section.fields.find((x) => x.type === type);
         const get = (d?: Record<string, unknown>) => (d?.[f?.key ?? ""] as Record<string, unknown> | undefined)?.[id];
@@ -531,6 +546,29 @@ export function RecordFormDialog({
                 allowClear={section.patientLink === "optional"}
                 disabled={Boolean(presetPatientId) && !record}
               />
+            </div>
+          )}
+          {section.workflow && (
+            <div className="grid grid-cols-2 gap-2 rounded-xl bg-muted/40 p-2">
+              <div className="space-y-1">
+                <Label className="text-xs">وضعیت</Label>
+                <Select value={draft.status ?? section.workflow.statuses[0].key} onValueChange={(v) => setDraft((d) => ({ ...d, status: v }))}>
+                  <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
+                  <SelectContent>{section.workflow.statuses.map((st) => <SelectItem key={st.key} value={st.key}>{st.label}</SelectItem>)}</SelectContent>
+                </Select>
+              </div>
+              {section.workflow.assign && (
+                <div className="space-y-1">
+                  <Label className="text-xs">مسئول</Label>
+                  <Select value={draft.assigneeId ? String(draft.assigneeId) : "none"} onValueChange={(v) => setDraft((d) => ({ ...d, assigneeId: v === "none" ? null : Number(v) }))}>
+                    <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="none">بدون مسئول</SelectItem>
+                      {(options.data?.staff ?? []).map((x) => <SelectItem key={x.id} value={String(x.id)}>{x.name}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
             </div>
           )}
           {visibleFields(section.fields, draft.data).map((f) => f.type === "info" ? (
@@ -643,7 +681,9 @@ export function RecordViewDialog({
 }) {
   const clinicName = useClinicName();
   const [photo, setPhoto] = useState<string | null>(null);
+  const opts = useSectionOptions(section, Boolean(record && section.workflow?.assign));
   if (!record) return null;
+  const assignee = opts.data?.staff.find((x) => x.id === record.assigneeId)?.name;
   return (
     <>
       <Dialog open onOpenChange={(o) => !o && onClose()}>
@@ -656,6 +696,12 @@ export function RecordViewDialog({
               <div className="flex items-center justify-between rounded-xl bg-muted/50 px-3 py-2">
                 <span className="text-muted-foreground">بیمار</span>
                 <Link href={`/patients/${record.patient.id}`} className="font-bold text-primary hover:underline">{record.patient.name}</Link>
+              </div>
+            )}
+            {section.workflow && (
+              <div className="flex items-center gap-2 py-1">
+                <StatusChip section={section} status={record.status} />
+                {section.workflow.assign && <span className="text-xs text-muted-foreground">مسئول: {assignee ?? "—"}</span>}
               </div>
             )}
             {visibleFields(section.fields, record.data).map((f) => {
@@ -783,20 +829,23 @@ export default function CustomSectionPage() {
   const [q, setQ] = useState("");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
+  const [view, setView] = useState<"list" | "board" | "report">("list");
+  const [statusFilter, setStatusFilter] = useState("");
   const actions = useRecordActions(section);
+  const opts = useSectionOptions(section, Boolean(section?.workflow?.assign && section.allowed && !section.locked));
   useEffect(() => {
     const t = setTimeout(() => { setSearch(q.trim()); setPage(1); }, 300);
     return () => clearTimeout(t);
   }, [q]);
-  useEffect(() => { setQ(""); setSearch(""); setPage(1); }, [key]);
+  useEffect(() => { setQ(""); setSearch(""); setPage(1); setStatusFilter(""); setView("list"); }, [key]);
 
   const records = useQuery({
-    queryKey: ["custom-records", key, search, page],
+    queryKey: ["custom-records", key, search, page, statusFilter],
     queryFn: () =>
       customFetch<{ data: CustomRecord[]; total: number }>(
-        `/api/custom-sections/${key}/records?page=${page}&pageSize=${PAGE_SIZE}${search ? `&q=${encodeURIComponent(search)}` : ""}`,
+        `/api/custom-sections/${key}/records?page=${page}&pageSize=${PAGE_SIZE}${search ? `&q=${encodeURIComponent(search)}` : ""}${statusFilter ? `&status=${statusFilter}` : ""}`,
       ),
-    enabled: Boolean(section && !section.locked && section.allowed),
+    enabled: Boolean(section && !section.locked && section.allowed && view === "list"),
   });
 
   if (sections.isLoading) return <Spinner className="mx-auto mt-16 size-8" />;
@@ -843,12 +892,35 @@ export default function CustomSectionPage() {
           </>
         }
       />
-      <div className="relative">
-        <Search className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="جستجو در این بخش (نام بیمار، موبایل یا هر مقدار)" className="pr-9" />
+      <div className="flex gap-1 rounded-full bg-muted p-1">
+        {([["list", "فهرست"], ...(section.workflow ? [["board", "تابلو"]] : []), ["report", "گزارش"]] as [typeof view, string][]).map(([k, label]) => (
+          <button key={k} type="button" onClick={() => setView(k)} className={`flex-1 rounded-full py-1.5 text-sm ${view === k ? "bg-background font-bold shadow" : "text-muted-foreground"}`}>
+            {label}
+          </button>
+        ))}
       </div>
+      {view !== "report" && (
+        <div className="relative">
+          <Search className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="جستجو در این بخش (نام بیمار، موبایل یا هر مقدار)" className="pr-9" />
+        </div>
+      )}
+      {view === "list" && section.workflow && (
+        <div className="flex flex-wrap gap-1.5">
+          {[{ key: "", label: "همه", color: "" }, ...section.workflow.statuses].map((st) => (
+            <button key={st.key} type="button" onClick={() => { setStatusFilter(st.key); setPage(1); }}
+              className={`rounded-full border px-3 py-1 text-xs ${statusFilter === st.key ? "border-primary bg-primary text-primary-foreground" : "bg-background hover:bg-muted"}`}>
+              {st.label}
+            </button>
+          ))}
+        </div>
+      )}
 
-      {records.isLoading ? (
+      {view === "board" ? (
+        <SectionBoard section={section} search={search} staff={opts.data?.staff ?? []} onOpen={(r) => actions.setViewing(r)} />
+      ) : view === "report" ? (
+        <SectionReport section={section} />
+      ) : records.isLoading ? (
         <Spinner className="mx-auto mt-10 size-6" />
       ) : rows.length === 0 ? (
         <div className="rounded-3xl border border-dashed p-10 text-center text-muted-foreground">
@@ -861,6 +933,7 @@ export default function CustomSectionPage() {
             <table className="w-full text-sm">
               <thead className="bg-muted/60 text-xs text-muted-foreground">
                 <tr>
+                  {section.workflow && <th className="p-3 text-right">وضعیت</th>}
                   {section.patientLink !== "none" && <th className="p-3 text-right">بیمار</th>}
                   {listFields.map((f) => <th key={f.key} className="p-3 text-right">{f.label}</th>)}
                   <th className="p-3 text-right">ثبت</th>
@@ -869,6 +942,7 @@ export default function CustomSectionPage() {
               <tbody>
                 {rows.map((r) => (
                   <tr key={r.id} className="cursor-pointer border-t hover:bg-muted/40" onClick={() => actions.setViewing(r)}>
+                    {section.workflow && <td className="p-3"><StatusChip section={section} status={r.status} /></td>}
                     {section.patientLink !== "none" && <td className="p-3 font-medium">{r.patient?.name ?? "—"}</td>}
                     {listFields.map((f) => <td key={f.key} className="max-w-[14rem] p-3"><CellValue field={f} value={r.data[f.key]} /></td>)}
                     <td className="whitespace-nowrap p-3 text-xs text-muted-foreground">{formatShamsiDate(r.createdAt)}</td>
@@ -883,7 +957,10 @@ export default function CustomSectionPage() {
               <button key={r.id} type="button" onClick={() => actions.setViewing(r)} className="w-full rounded-2xl border bg-card p-3 text-right">
                 <div className="mb-1 flex items-center justify-between gap-2">
                   <span className="truncate font-bold">{r.patient?.name ?? valueText(listFields[0] ?? section.fields[0], r.data[(listFields[0] ?? section.fields[0]).key]) ?? "—"}</span>
-                  <span className="shrink-0 text-[11px] text-muted-foreground">{formatShamsiDate(r.createdAt)}</span>
+                  <span className="flex shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+                    {section.workflow && <StatusChip section={section} status={r.status} />}
+                    {formatShamsiDate(r.createdAt)}
+                  </span>
                 </div>
                 <div className="space-y-0.5 text-xs">
                   {listFields.slice(0, 3).map((f) => (

@@ -87,6 +87,21 @@ export interface SectionField {
 
 export type PatientLink = "none" | "optional" | "required";
 
+export interface WorkflowStatus { key: string; label: string; color: string }
+export interface SectionWorkflow {
+  statuses: WorkflowStatus[];
+  /** هر رکورد به یک کارمند سپرده شود */
+  assign: boolean;
+}
+export const STATUS_COLORS = ["slate", "amber", "sky", "violet", "emerald", "rose"] as const;
+
+/** Settings kept together in the registry's «extra» column (new ones are added here). */
+export interface SectionExtra {
+  workflow: SectionWorkflow | null;
+  /** کارت خلاصه در داشبورد مطب */
+  dashboard: boolean;
+}
+
 export interface CustomSection {
   key: string;
   name: string;
@@ -101,6 +116,8 @@ export interface CustomSection {
   tenantIds: number[] | null;
   sortOrder: number;
   active: boolean;
+  workflow: SectionWorkflow | null;
+  dashboard: boolean;
   createdAt: number;
   updatedAt: number;
 }
@@ -129,6 +146,11 @@ export async function ensureSectionsSchema(): Promise<void> {
     created_at INTEGER NOT NULL DEFAULT (unixepoch()),
     updated_at INTEGER NOT NULL DEFAULT (unixepoch())
   )`);
+  try {
+    await exec("ALTER TABLE custom_sections ADD COLUMN extra TEXT");
+  } catch {
+    /* ستون از قبل هست */
+  }
 }
 
 type SectionRow = {
@@ -143,6 +165,7 @@ type SectionRow = {
   tenant_ids: string | null;
   sort_order: number;
   active: number;
+  extra: string | null;
   created_at: number;
   updated_at: number;
 };
@@ -169,9 +192,35 @@ function fromRow(r: SectionRow): CustomSection {
     tenantIds: parseJson<number[] | null>(r.tenant_ids, null),
     sortOrder: Number(r.sort_order),
     active: Number(r.active) === 1,
+    ...extraOf(r.extra),
     createdAt: Number(r.created_at),
     updatedAt: Number(r.updated_at),
   };
+}
+
+function extraOf(raw: string | null): SectionExtra {
+  const e = parseJson<Partial<SectionExtra>>(raw, {});
+  return { workflow: e.workflow ?? null, dashboard: Boolean(e.dashboard) };
+}
+
+function normalizeWorkflow(raw: unknown): SectionWorkflow | null {
+  if (!raw || typeof raw !== "object") return null;
+  const w = raw as Record<string, unknown>;
+  const list = Array.isArray(w.statuses) ? w.statuses : [];
+  if (list.length === 0) return null;
+  const seen = new Set<string>();
+  const statuses = list.slice(0, 8).map((x, i) => {
+    const o = (x ?? {}) as Record<string, unknown>;
+    const label = str(o.label, 30);
+    if (!label) throw new Error(`نام وضعیت ${i + 1} خالی است`);
+    let key = String(o.key ?? "");
+    if (!/^st_[0-9a-f]{6}$/.test(key) || seen.has(key)) key = `st_${crypto.randomBytes(3).toString("hex")}`;
+    seen.add(key);
+    const color = (STATUS_COLORS as readonly string[]).includes(String(o.color)) ? String(o.color) : STATUS_COLORS[i % STATUS_COLORS.length];
+    return { key, label, color };
+  });
+  if (statuses.length < 2) throw new Error("گردش کار دست‌کم دو وضعیت لازم دارد");
+  return { statuses, assign: Boolean(w.assign) };
 }
 
 export async function listSections(): Promise<CustomSection[]> {
@@ -343,20 +392,23 @@ export function normalizeSection(input: Record<string, unknown>, existing?: Cust
     tenantIds: tenantIds && tenantIds.length > 0 ? tenantIds : null,
     sortOrder: Math.round(Number(input.sortOrder ?? existing?.sortOrder ?? 0)) || 0,
     active: input.active === undefined ? (existing?.active ?? true) : Boolean(input.active),
+    workflow: normalizeWorkflow(input.workflow),
+    dashboard: Boolean(input.dashboard),
   };
 }
 
 export async function saveSection(s: Omit<CustomSection, "createdAt" | "updatedAt">): Promise<void> {
   await exec(
-    `INSERT INTO custom_sections (key, name, icon, color, description, fields, patient_link, plans, tenant_ids, sort_order, active)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO custom_sections (key, name, icon, color, description, fields, patient_link, plans, tenant_ids, sort_order, active, extra)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(key) DO UPDATE SET name = excluded.name, icon = excluded.icon, color = excluded.color,
        description = excluded.description, fields = excluded.fields, patient_link = excluded.patient_link,
        plans = excluded.plans, tenant_ids = excluded.tenant_ids, sort_order = excluded.sort_order,
-       active = excluded.active, updated_at = unixepoch()`,
+       active = excluded.active, extra = excluded.extra, updated_at = unixepoch()`,
     [
       s.key, s.name, s.icon, s.color, s.description, JSON.stringify(s.fields), s.patientLink,
       s.plans ? JSON.stringify(s.plans) : null, s.tenantIds ? JSON.stringify(s.tenantIds) : null, s.sortOrder, s.active ? 1 : 0,
+      JSON.stringify({ workflow: s.workflow, dashboard: s.dashboard } satisfies SectionExtra),
     ],
   );
 }
@@ -767,6 +819,8 @@ export interface SectionTemplate {
   description: string;
   patientLink: PatientLink;
   fields: TemplateField[];
+  workflow?: { statuses: { label: string; color: string }[]; assign: boolean };
+  dashboard?: boolean;
 }
 
 export const SECTION_TEMPLATES: SectionTemplate[] = [
@@ -898,6 +952,24 @@ export const SECTION_TEMPLATES: SectionTemplate[] = [
       { label: "تاریخ", type: "date", required: true },
       { label: "عکس قبل", type: "photo" },
       { label: "عکس بعد", type: "photo" },
+      { label: "توضیحات", type: "textarea", showInList: false },
+    ],
+  },
+  {
+    id: "tasks",
+    name: "کارهای مطب",
+    icon: "clipboard",
+    description: "فهرست کارها با وضعیت (تابلو)، مسئول و مهلت؛ مثل پیگیری تماس‌ها یا سفارش‌ها",
+    patientLink: "optional",
+    workflow: {
+      statuses: [{ label: "انجام نشده", color: "slate" }, { label: "در حال انجام", color: "amber" }, { label: "انجام شد", color: "emerald" }],
+      assign: true,
+    },
+    dashboard: true,
+    fields: [
+      { label: "عنوان کار", type: "text", required: true },
+      { label: "اولویت", type: "select", options: ["عادی", "مهم", "فوری"] },
+      { label: "مهلت", type: "date" },
       { label: "توضیحات", type: "textarea", showInList: false },
     ],
   },

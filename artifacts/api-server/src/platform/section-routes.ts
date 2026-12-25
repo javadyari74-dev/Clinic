@@ -9,7 +9,8 @@ import { and, desc, eq, gte, inArray, like, lte, or, sql } from "drizzle-orm";
 import { appointmentsTable, currentDbPath, currentTenantId, customRecordsTable, db, inventoryTable, patientsTable, servicesTable, staffTable } from "@workspace/db";
 import { logActivity } from "../lib/activity";
 import { fireAppointmentSms } from "../lib/sms";
-import { tehranInstant } from "../lib/tehran-time";
+import { tehranInstant, tehranParts } from "../lib/tehran-time";
+import { gregorianToJalali } from "../lib/shamsi";
 import { effectivePlan } from "./plans";
 import { generateUniqueAppointmentCode } from "../lib/appointment-code";
 import { nextSessionNumber } from "../lib/appointment-details";
@@ -85,6 +86,8 @@ function present(r: RecordRow, patient?: { name: string; phone: string; fileNumb
     patientId: r.patientId,
     patient: patient ? { id: r.patientId, name: patient.name, phone: patient.phone, fileNumber: patient.fileNumber } : null,
     data,
+    status: r.status ?? null,
+    assigneeId: r.assigneeId ?? null,
     createdBy: r.createdBy,
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
@@ -409,7 +412,7 @@ router.get("/custom-sections/:key/options", async (req, res) => {
     ? await db.select({ id: servicesTable.id, name: servicesTable.name, price: servicesTable.price, category: servicesTable.category })
         .from(servicesTable).where(eq(servicesTable.isActive, true)).orderBy(servicesTable.name).all()
     : [];
-  const staff = has("staff", "appointment")
+  const staff = has("staff", "appointment") || section.workflow?.assign
     ? await db.select({ id: staffTable.id, name: staffTable.name, role: staffTable.role })
         .from(staffTable).where(eq(staffTable.isActive, true)).orderBy(staffTable.name).all()
     : [];
@@ -442,6 +445,8 @@ router.get("/custom-sections", async (req, res) => {
       description: s.description,
       fields: s.fields,
       patientLink: s.patientLink,
+      workflow: s.workflow,
+      dashboard: s.dashboard,
       locked: s.locked,
       allowed: !!user && userHasPermission(user, sectionPermission(s.key)),
     })),
@@ -457,7 +462,33 @@ function listFilters(section: CustomSection, req: Request) {
   const to = Number(req.query.to);
   if (Number.isFinite(from) && from > 0) conds.push(gte(customRecordsTable.createdAt, from));
   if (Number.isFinite(to) && to > 0) conds.push(lte(customRecordsTable.createdAt, to));
+  const status = String(req.query.status ?? "");
+  if (status && section.workflow?.statuses.some((x) => x.key === status)) conds.push(eq(customRecordsTable.status, status));
+  const assignee = Number(req.query.assigneeId);
+  if (Number.isFinite(assignee) && assignee > 0) conds.push(eq(customRecordsTable.assigneeId, assignee));
   return conds;
+}
+
+/** Status and person in charge sent with a record (kept as they were when not sent). */
+async function workflowValues(section: CustomSection, body: Record<string, unknown> | undefined, old?: RecordRow) {
+  const wf = section.workflow;
+  if (!wf) return { status: old?.status ?? null, assigneeId: old?.assigneeId ?? null };
+  let status = old?.status ?? wf.statuses[0].key;
+  if (body?.status !== undefined) {
+    if (!wf.statuses.some((x) => x.key === body.status)) throw new SaveError("وضعیت نامعتبر است");
+    status = String(body.status);
+  }
+  let assigneeId = old?.assigneeId ?? null;
+  if (wf.assign && body?.assigneeId !== undefined) {
+    const id = Math.round(Number(body.assigneeId));
+    if (body.assigneeId === null || !(id > 0)) assigneeId = null;
+    else {
+      const st = await db.select({ id: staffTable.id }).from(staffTable).where(eq(staffTable.id, id)).get();
+      if (!st) throw new SaveError("کارمند پیدا نشد");
+      assigneeId = id;
+    }
+  }
+  return { status, assigneeId };
 }
 
 async function searchConds(qRaw: unknown) {
@@ -481,7 +512,7 @@ router.get("/custom-sections/:key/records", async (req, res) => {
   const conds = listFilters(section, req);
   const sc = await searchConds(req.query.q);
   if (sc) conds.push(sc);
-  const pageSize = Math.min(100, Math.max(1, Math.round(Number(req.query.pageSize) || 20)));
+  const pageSize = Math.min(req.query.board ? 300 : 100, Math.max(1, Math.round(Number(req.query.pageSize) || 20)));
   const page = Math.max(1, Math.round(Number(req.query.page) || 1));
   const where = and(...conds);
   const [{ n }] = await db.select({ n: sql<number>`count(*)` }).from(customRecordsTable).where(where).all();
@@ -515,9 +546,11 @@ router.post("/custom-sections/:key/records", async (req, res) => {
   if (!section) return;
   let data: Record<string, unknown>;
   let patientId: number | null;
+  let wf: { status: string | null; assigneeId: number | null };
   try {
     data = normalizeValues(section, req.body?.data);
     patientId = await checkPatient(section, req.body?.patientId);
+    wf = await workflowValues(section, req.body);
   } catch (err) {
     return void res.status(400).json({ message: (err as Error).message });
   }
@@ -531,7 +564,7 @@ router.post("/custom-sections/:key/records", async (req, res) => {
   const now = Math.floor(Date.now() / 1000);
   const [row] = await db
     .insert(customRecordsTable)
-    .values({ sectionKey: section.key, patientId, data: JSON.stringify(data), createdBy: req.jwtUser?.username ?? null, createdAt: now, updatedAt: now })
+    .values({ sectionKey: section.key, patientId, data: JSON.stringify(data), ...wf, createdBy: req.jwtUser?.username ?? null, createdAt: now, updatedAt: now })
     .returning();
   const pats = await patientsById(patientId ? [patientId] : []);
   res.status(201).json(present(row, patientId ? pats.get(patientId) : null));
@@ -549,9 +582,11 @@ router.put("/custom-sections/:key/records/:id", async (req, res) => {
   if (!old) return void res.status(404).json({ message: "پیدا نشد" });
   let data: Record<string, unknown>;
   let patientId: number | null;
+  let wf: { status: string | null; assigneeId: number | null };
   try {
     data = normalizeValues(section, req.body?.data);
     patientId = await checkPatient(section, req.body?.patientId);
+    wf = await workflowValues(section, req.body, old);
   } catch (err) {
     return void res.status(400).json({ message: (err as Error).message });
   }
@@ -574,7 +609,7 @@ router.put("/custom-sections/:key/records/:id", async (req, res) => {
   const merged = { ...kept, ...data };
   const [row] = await db
     .update(customRecordsTable)
-    .set({ data: JSON.stringify(merged), patientId, updatedAt: Math.floor(Date.now() / 1000) })
+    .set({ data: JSON.stringify(merged), patientId, ...wf, updatedAt: Math.floor(Date.now() / 1000) })
     .where(eq(customRecordsTable.id, id))
     .returning();
   const stillUsed = new Set(photosIn(section, merged));
@@ -608,6 +643,135 @@ router.delete("/custom-sections/:key/records/:id", async (req, res) => {
 });
 
 // خروجی اکسل (CSV با BOM تا اکسل فارسی را درست نشان دهد)
+// تغییر سریع وضعیت یا مسئول (از تابلو)
+router.patch("/custom-sections/:key/records/:id/state", async (req, res) => {
+  const section = await openSection(req, res);
+  if (!section) return;
+  if (!section.workflow) return void res.status(400).json({ message: "این بخش گردش کار ندارد" });
+  const old = await db
+    .select()
+    .from(customRecordsTable)
+    .where(and(eq(customRecordsTable.id, Number(req.params.id)), eq(customRecordsTable.sectionKey, section.key)))
+    .get();
+  if (!old) return void res.status(404).json({ message: "پیدا نشد" });
+  let wf;
+  try {
+    wf = await workflowValues(section, req.body, old);
+  } catch (err) {
+    return void res.status(400).json({ message: (err as Error).message });
+  }
+  const [row] = await db.update(customRecordsTable).set({ ...wf, updatedAt: Math.floor(Date.now() / 1000) }).where(eq(customRecordsTable.id, old.id)).returning();
+  const pats = await patientsById(row.patientId ? [row.patientId] : []);
+  res.json(present(row, row.patientId ? pats.get(row.patientId) : null));
+});
+
+function jalaliMonthLabel(sec: number): string {
+  const t = tehranParts(sec * 1000);
+  const [jy, jm] = gregorianToJalali(t.y, t.m, t.d);
+  return `${jy}/${String(jm).padStart(2, "0")}`;
+}
+
+/** Start (unix seconds) of the current Jalali month in Tehran. */
+function jalaliMonthStart(nowMs = Date.now()): number {
+  const t = tehranParts(nowMs);
+  const [, , jd] = gregorianToJalali(t.y, t.m, t.d);
+  return Math.floor(tehranInstant(t.y, t.m, t.d - (jd - 1)) / 1000);
+}
+
+type StatItem = { label: string; count: number; sum?: number };
+type FieldStat = { key: string; label: string; kind: "counts" | "sum"; items?: StatItem[]; sum?: number; avg?: number; count?: number; unit?: string };
+
+function sectionStats(section: CustomSection, rows: RecordRow[]) {
+  const months = new Map<string, number>();
+  const statuses = new Map<string, number>();
+  const parsed = rows.map((r) => {
+    months.set(jalaliMonthLabel(r.createdAt), (months.get(jalaliMonthLabel(r.createdAt)) ?? 0) + 1);
+    if (r.status) statuses.set(r.status, (statuses.get(r.status) ?? 0) + 1);
+    try {
+      return JSON.parse(r.data) as Record<string, unknown>;
+    } catch {
+      return {};
+    }
+  });
+  const fields: FieldStat[] = [];
+  for (const f of section.fields) {
+    const counts = new Map<string, StatItem>();
+    const bump = (label: string, sum?: number) => {
+      const it = counts.get(label) ?? { label, count: 0, ...(sum !== undefined ? { sum: 0 } : {}) };
+      it.count++;
+      if (sum !== undefined) it.sum = (it.sum ?? 0) + sum;
+      counts.set(label, it);
+    };
+    if (f.type === "select" || f.type === "multiselect" || f.type === "checkbox" || f.type === "service" || f.type === "staff") {
+      for (const d of parsed) {
+        const v = d[f.key];
+        if (v === undefined || v === null || v === "") continue;
+        if (f.type === "select") bump(String(v));
+        else if (f.type === "multiselect") (Array.isArray(v) ? v : []).forEach((o) => bump(String(o)));
+        else if (f.type === "checkbox") bump(v === true ? "بله" : "خیر");
+        else if (f.type === "staff") bump((v as { name?: string }).name ?? "—");
+        else (Array.isArray(v) ? v : [v]).forEach((o) => bump((o as { name?: string }).name ?? "—", Number((o as { price?: number }).price) || 0));
+      }
+      const items = [...counts.values()].sort((a, b) => b.count - a.count).slice(0, 15);
+      if (items.length) fields.push({ key: f.key, label: f.label, kind: "counts", items });
+    } else if (f.type === "number" || f.type === "money" || f.type === "formula" || f.type === "payment") {
+      let sum = 0;
+      let n = 0;
+      for (const d of parsed) {
+        const v = d[f.key];
+        const num = f.type === "payment" ? Number((v as { amount?: number } | undefined)?.amount) : Number(v);
+        if (v === undefined || v === null || v === "" || !Number.isFinite(num)) continue;
+        sum += num;
+        n++;
+      }
+      if (n) fields.push({ key: f.key, label: f.label, kind: "sum", sum, avg: Math.round((sum / n) * 100) / 100, count: n, unit: f.type === "money" || f.type === "payment" ? "تومان" : f.unit });
+    }
+  }
+  return {
+    total: rows.length,
+    months: [...months].sort(([a], [b]) => a.localeCompare(b)).map(([label, count]) => ({ label, count })),
+    statuses: (section.workflow?.statuses ?? []).map((x) => ({ ...x, count: statuses.get(x.key) ?? 0 })),
+    fields,
+  };
+}
+
+router.get("/custom-sections/:key/stats", async (req, res) => {
+  const section = await openSection(req, res);
+  if (!section) return;
+  const rows = await db.select().from(customRecordsTable).where(and(...listFilters(section, req))).orderBy(desc(customRecordsTable.createdAt)).limit(20000).all();
+  res.json(sectionStats(section, rows));
+});
+
+// کارت‌های داشبورد: بخش‌هایی که مدیر سامانه «نمایش در داشبورد» را برایشان روشن کرده
+router.get("/custom-dashboard", async (req, res) => {
+  const tenantId = currentTenantId();
+  const tenant = tenantId === null ? undefined : await getTenant(tenantId);
+  if (!tenant) return void res.json([]);
+  const user = await currentAccess(req);
+  const monthStart = jalaliMonthStart();
+  const out = [];
+  for (const s of await sectionsForTenant(tenant)) {
+    if (!s.dashboard || s.locked || !user || !userHasPermission(user, sectionPermission(s.key))) continue;
+    const [{ total, month }] = await db
+      .select({ total: sql<number>`count(*)`, month: sql<number>`sum(case when ${customRecordsTable.createdAt} >= ${monthStart} then 1 else 0 end)` })
+      .from(customRecordsTable)
+      .where(eq(customRecordsTable.sectionKey, s.key))
+      .all();
+    let statuses: { key: string; label: string; color: string; count: number }[] = [];
+    if (s.workflow) {
+      const counts = await db
+        .select({ status: customRecordsTable.status, n: sql<number>`count(*)` })
+        .from(customRecordsTable)
+        .where(eq(customRecordsTable.sectionKey, s.key))
+        .groupBy(customRecordsTable.status)
+        .all();
+      statuses = s.workflow.statuses.map((x) => ({ ...x, count: Number(counts.find((c) => c.status === x.key)?.n ?? 0) }));
+    }
+    out.push({ key: s.key, name: s.name, icon: s.icon, color: s.color, total: Number(total), month: Number(month ?? 0), statuses });
+  }
+  res.json(out);
+});
+
 router.get("/custom-sections/:key/export", async (req, res) => {
   const section = await openSection(req, res);
   if (!section) return;

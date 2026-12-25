@@ -444,6 +444,53 @@ describe("advanced section fields", () => {
   });
 });
 
+describe("section workflow, reports and dashboard", () => {
+  it("moves records through statuses, assigns staff and reports", async () => {
+    const tpl = (await api("GET", "/platform-admin/sections", undefined, admin)).body.templates.find((t: any) => t.id === "tasks");
+    expect(tpl.workflow.statuses).toHaveLength(3);
+    // یک وضعیت کافی نیست
+    expect((await api("POST", "/platform-admin/sections", { ...tpl, workflow: { statuses: [{ label: "تنها" }] } }, admin)).status).toBe(400);
+    const sec = (await api("POST", "/platform-admin/sections", { ...tpl, fields: [...tpl.fields, { label: "هزینه", type: "money" }] }, admin)).body;
+    expect(sec.workflow.statuses.every((x: any) => /^st_[0-9a-f]{6}$/.test(x.key))).toBe(true);
+    expect(sec.dashboard).toBe(true);
+    const [todo, doing, done] = sec.workflow.statuses.map((x: any) => x.key);
+    const fk = (label: string) => sec.fields.find((f: any) => f.label === label).key;
+    const staff = (await api("POST", "/staff", { name: "منشی" }, clinic.token)).body;
+    const url = `/custom-sections/${sec.key}/records`;
+    const opts = (await api("GET", `/custom-sections/${sec.key}/options`, undefined, clinic.token)).body;
+    expect(opts.staff.map((s: any) => s.name)).toContain("منشی");
+
+    const a = await api("POST", url, { data: { [fk("عنوان کار")]: "سفارش سرم", [fk("اولویت")]: "فوری", [fk("هزینه")]: 300000 } }, clinic.token);
+    expect(a.body).toMatchObject({ status: todo, assigneeId: null });
+    const b = await api("POST", url, { status: doing, assigneeId: staff.id, data: { [fk("عنوان کار")]: "تماس با بیمار", [fk("اولویت")]: "فوری", [fk("هزینه")]: 100000 } }, clinic.token);
+    expect(b.body).toMatchObject({ status: doing, assigneeId: staff.id });
+    expect((await api("POST", url, { status: "st_ffffff", data: { [fk("عنوان کار")]: "x" } }, clinic.token)).status).toBe(400);
+    expect((await api("POST", url, { assigneeId: 99999, data: { [fk("عنوان کار")]: "x" } }, clinic.token)).status).toBe(400);
+
+    // تابلو: جابه‌جایی وضعیت بدون دست زدن به داده‌ها
+    const moved = await api("PATCH", `${url}/${a.body.id}/state`, { status: done }, clinic.token);
+    expect(moved.body).toMatchObject({ status: done, data: a.body.data });
+    // ویرایش بدون فرستادن وضعیت، وضعیت را نگه می‌دارد
+    const edited = await api("PUT", `${url}/${b.body.id}`, { data: { ...b.body.data, [fk("عنوان کار")]: "تماس دوباره" } }, clinic.token);
+    expect(edited.body).toMatchObject({ status: doing, assigneeId: staff.id });
+    expect((await api("GET", `${url}?status=${doing}`, undefined, clinic.token)).body.total).toBe(1);
+    expect((await api("GET", `${url}?assigneeId=${staff.id}`, undefined, clinic.token)).body.total).toBe(1);
+
+    const stats = (await api("GET", `/custom-sections/${sec.key}/stats`, undefined, clinic.token)).body;
+    expect(stats.total).toBe(2);
+    expect(stats.months).toHaveLength(1);
+    expect(stats.statuses.map((x: any) => x.count)).toEqual([0, 1, 1]);
+    expect(stats.fields.find((f: any) => f.label === "اولویت").items).toEqual([{ label: "فوری", count: 2 }]);
+    expect(stats.fields.find((f: any) => f.label === "هزینه")).toMatchObject({ kind: "sum", sum: 400000, avg: 200000, count: 2, unit: "تومان" });
+
+    const cards = (await api("GET", "/custom-dashboard", undefined, clinic.token)).body;
+    const card = cards.find((c: any) => c.key === sec.key);
+    expect(card).toMatchObject({ total: 2, month: 2 });
+    expect(card.statuses.map((x: any) => x.count)).toEqual([0, 1, 1]);
+    await api("DELETE", `/platform-admin/sections/${sec.key}`, undefined, admin);
+  });
+});
+
 describe("announcements, menu, discounts and purchases", () => {
   it("shows announcements to the right clinics", async () => {
     await api("POST", "/platform-admin/announcements", { title: "به‌روزرسانی جدید", body: "امکانات تازه", target: "all" }, admin);

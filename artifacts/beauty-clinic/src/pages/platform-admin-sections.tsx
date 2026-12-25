@@ -17,7 +17,8 @@ import { toPersianDigits } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { navItems } from "@/components/layout";
 import {
-  FIELD_TYPE_LABELS, SECTION_ICON_MAP, TABLE_COLUMN_LABELS, sectionIcon,
+  FIELD_TYPE_LABELS, SECTION_ICON_MAP, STATUS_COLOR_NAMES, TABLE_COLUMN_LABELS, sectionIcon, statusStyle,
+  type SectionWorkflow, type WorkflowStatus,
   type FieldType, type PatientLink, type SectionField, type ShowIfOp, type TableColumn, type TableColumnType,
 } from "@/lib/custom-sections";
 import { NUMERIC_TYPES, formulaFromLabels, formulaToLabels, randomColumnKey, randomFieldKey } from "@/lib/section-logic";
@@ -38,6 +39,8 @@ interface AdminSection {
   tenantIds: number[] | null;
   sortOrder: number;
   active: boolean;
+  workflow?: SectionWorkflow | null;
+  dashboard?: boolean;
 }
 
 interface Template {
@@ -47,6 +50,8 @@ interface Template {
   description: string;
   patientLink: PatientLink;
   fields: Partial<SectionField>[];
+  workflow?: { statuses: { label: string; color: string }[]; assign: boolean };
+  dashboard?: boolean;
 }
 
 interface PlanOption { key: string; name: string; isFree: boolean; priceToman: number; durationDays: number }
@@ -91,6 +96,8 @@ function fromTemplate(t: Template): Draft {
     icon: t.icon,
     description: t.description,
     patientLink: t.patientLink,
+    workflow: t.workflow ? { assign: t.workflow.assign, statuses: t.workflow.statuses.map((x) => ({ ...x, key: "" })) } : null,
+    dashboard: Boolean(t.dashboard),
     fields: linkTemplateRefs(t.fields.map((f, i) => ({
       ...blankField(f.type ?? "text"),
       ...f,
@@ -418,6 +425,10 @@ function SectionEditor({
                 </Select>
                 <p className="text-[11px] text-muted-foreground">بخش‌های وصل به بیمار در پروندهٔ هر بیمار هم دیده می‌شوند و می‌توانند پیامک یادآوری بفرستند.</p>
               </div>
+              <WorkflowEditor value={d.workflow ?? null} onChange={(workflow) => setD({ ...d, workflow })} />
+              <label className="flex items-center gap-2 text-sm">
+                <Switch checked={Boolean(d.dashboard)} onCheckedChange={(on) => setD({ ...d, dashboard: on })} /> کارت خلاصه در داشبورد مطب (تعداد این ماه و هر وضعیت)
+              </label>
               <label className="flex items-center gap-2">
                 <Switch checked={d.active} onCheckedChange={(on) => setD({ ...d, active: on })} /> فعال (در منوی مطب‌ها دیده شود)
               </label>
@@ -760,6 +771,51 @@ function FormPreview({ draft }: { draft: Draft }) {
           {f.help && <p className="text-[11px] text-muted-foreground">{f.help}</p>}
         </div>
       ))}
+    </div>
+  );
+}
+
+const DEFAULT_STATUSES: WorkflowStatus[] = [
+  { key: "", label: "جدید", color: "slate" },
+  { key: "", label: "در حال انجام", color: "amber" },
+  { key: "", label: "انجام شد", color: "emerald" },
+];
+
+function WorkflowEditor({ value, onChange }: { value: SectionWorkflow | null; onChange: (w: SectionWorkflow | null) => void }) {
+  const set = (i: number, p: Partial<WorkflowStatus>) => value && onChange({ ...value, statuses: value.statuses.map((x, j) => (j === i ? { ...x, ...p } : x)) });
+  return (
+    <div className="space-y-2 rounded-xl border p-3">
+      <label className="flex items-center gap-2 text-sm font-medium">
+        <Switch checked={Boolean(value)} onCheckedChange={(on) => onChange(on ? { statuses: DEFAULT_STATUSES, assign: false } : null)} />
+        گردش کار (وضعیت هر رکورد و نمای تابلو)
+      </label>
+      {value && (
+        <>
+          <p className="text-[11px] text-muted-foreground">هر رکورد یکی از این وضعیت‌ها را دارد (ترتیب = ستون‌های تابلو). رکورد تازه با وضعیت اول ساخته می‌شود.</p>
+          {value.statuses.map((st, i) => (
+            <div key={i} className="flex items-center gap-2">
+              <Input className="h-8" value={st.label} maxLength={30} onChange={(e) => set(i, { label: e.target.value })} />
+              <div className="flex shrink-0 gap-1">
+                {STATUS_COLOR_NAMES.map((c) => (
+                  <button key={c} type="button" onClick={() => set(i, { color: c })} aria-label={c}
+                    className={cn("h-5 w-5 rounded-full", statusStyle(c).dot, st.color === c ? "ring-2 ring-foreground ring-offset-1" : "")} />
+                ))}
+              </div>
+              <button type="button" disabled={value.statuses.length <= 2} onClick={() => onChange({ ...value, statuses: value.statuses.filter((_, j) => j !== i) })}
+                className="rounded p-1 text-destructive hover:bg-destructive/10 disabled:opacity-30" aria-label="حذف وضعیت">
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ))}
+          <Button type="button" size="sm" variant="outline" disabled={value.statuses.length >= 8}
+            onClick={() => onChange({ ...value, statuses: [...value.statuses, { key: "", label: "", color: STATUS_COLOR_NAMES[value.statuses.length % STATUS_COLOR_NAMES.length] }] })}>
+            <Plus className="h-4 w-4" /> وضعیت
+          </Button>
+          <label className="flex items-center gap-2 text-xs">
+            <Switch checked={value.assign} onCheckedChange={(on) => onChange({ ...value, assign: on })} /> هر رکورد به یک کارمند سپرده شود (مسئول)
+          </label>
+        </>
+      )}
     </div>
   );
 }

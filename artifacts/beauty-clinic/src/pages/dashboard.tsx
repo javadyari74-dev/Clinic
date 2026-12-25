@@ -14,6 +14,7 @@ import { cn } from "@/lib/utils";
 import { Link } from "wouter";
 import { PageHeader } from "@/components/page-header";
 import { StatCard } from "@/components/stat-card";
+import { CustomDashboardCards } from "@/components/custom-dashboard-cards";
 import { tehranNowHHMM, tehranTodayISO } from "@/lib/tehran-date";
 import {
   Users, CalendarDays, Wallet, CheckCircle, Activity,
@@ -329,6 +330,8 @@ export default function Dashboard() {
           icon={<CheckCircle />}
         />
       </div>
+
+      <CustomDashboardCards />
 
       {/* ── Birthday Alerts ── */}
       {birthdays.length > 0 && (
