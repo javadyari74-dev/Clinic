@@ -63,3 +63,4 @@ dist-packages/
 # Online server secrets
 .env
 deploy/.env
+deploy/sites/*.caddy

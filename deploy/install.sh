@@ -138,9 +138,9 @@ if [ "$DOMAIN_NOW" = ":80" ] || [ -z "$DOMAIN_NOW" ]; then
     IP=""
   done
   URL="http://${IP:-IP-عمومی-سرور}"
-  NOTE="(موقت و بدون رمزنگاری؛ بعد از گرفتن دامنه، DOMAIN را در deploy/.env بنویسید و دوباره همین اسکریپت را اجرا کنید)"
+  NOTE="(موقت و بدون رمزنگاری؛ بعد از گرفتن دامنه: sudo bash deploy/set-domain.sh دامنهٔ-شما)"
 else
-  URL="https://$DOMAIN_NOW"
+  case "$DOMAIN_NOW" in http://*) URL="$DOMAIN_NOW" ;; *) URL="https://$DOMAIN_NOW" ;; esac
   NOTE=""
 fi
 say "تمام شد"
