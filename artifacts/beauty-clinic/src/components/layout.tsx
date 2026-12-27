@@ -251,9 +251,14 @@ function Announcements() {
 }
 
 export function Layout({ children }: { children: ReactNode }) {
-  const [location] = useLocation();
+  const [location, setLocation] = useLocation();
   const [isMobileOpen, setIsMobileOpen] = useState(false);
-  const { user, logout, hasPermission } = useAuth();
+  const { user, logout: signOut, hasPermission } = useAuth();
+  // خروج همیشه به صفحهٔ ورود برود (نه صفحهٔ معرفی سایت)
+  const logout = () => {
+    setLocation("/login");
+    signOut();
+  };
 
   useEffect(() => {
     setIsMobileOpen(false);

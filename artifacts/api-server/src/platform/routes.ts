@@ -121,6 +121,34 @@ router.get("/platform/info", async (_req, res) => {
   });
 });
 
+/**
+ * صفحهٔ معرفی سایت (بدون ورود): پلن‌هایی که فروشی‌اند، با همان قیمتی که مدیر سامانه گذاشته.
+ * Feature keys come as their Persian labels; nothing about clinics is exposed.
+ */
+router.get("/platform/plans", async (_req, res) => {
+  if (!isMultiTenant()) return void res.status(404).end();
+  const label = new Map(FEATURES.map((f) => [f.key, f.label]));
+  const core = new Set(FEATURES.filter((f) => f.core).map((f) => f.key));
+  const plans = (await listPlans()).filter(isOnSale);
+  res.json({
+    features: FEATURES.map((f) => f.label),
+    plans: plans.map((p) => ({
+      key: p.key,
+      name: p.name,
+      description: p.description,
+      // ویژگی‌های متمایز اول، پایه‌ها (داشبورد، مراجعین…) آخر
+      features: [...p.features.filter((k) => !core.has(k)), ...p.features.filter((k) => core.has(k))]
+        .map((k) => label.get(k) ?? null)
+        .filter((x): x is string => Boolean(x)),
+      priceToman: p.priceToman,
+      durationDays: p.durationDays,
+      isFree: p.isFree,
+      smsMonthlyQuota: p.smsMonthlyQuota,
+      maxUsers: p.maxUsers,
+    })),
+  });
+});
+
 /** The sign-up page's line about the free period, only while it is on. */
 async function welcomeText(): Promise<string> {
   const offer = await getWelcomeOffer();

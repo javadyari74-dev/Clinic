@@ -19,6 +19,7 @@ import { LockedPreview } from "@/components/locked-feature";
 
 const NotFound = lazy(pageLoaders.notFound);
 const Login = lazy(pageLoaders.login);
+const Landing = lazy(pageLoaders.landing);
 const Dashboard = lazy(pageLoaders.dashboard);
 const Patients = lazy(pageLoaders.patients);
 const PatientDetail = lazy(pageLoaders.patientDetail);
@@ -71,7 +72,7 @@ function handleUnauthorized(error: unknown) {
   if (status !== 401) return;
   if (!localStorage.getItem("clinic_auth_token")) return;
   localStorage.removeItem("clinic_auth_token");
-  window.location.assign(import.meta.env.BASE_URL);
+  window.location.assign(`${import.meta.env.BASE_URL.replace(/\/$/, "")}/login`);
 }
 
 // Exported so tests can reset the shared cache between renders; the app is the
@@ -154,6 +155,7 @@ function useDocumentTitle() {
 function Router() {
   const { user } = useAuth();
   const [location] = useLocation();
+  const platform = usePlatformInfo();
   useDocumentTitle();
 
   useEffect(() => {
@@ -187,9 +189,12 @@ function Router() {
   }
 
   if (!user) {
+    // نسخهٔ آنلاین: صفحهٔ معرفی سایت برای کسی که هنوز وارد نشده
+    if (location === "/" && platform.isLoading) return <PageFallback />;
     return (
       <Suspense fallback={<PageFallback />}>
         <Switch>
+          {platform.data?.multiTenant && <Route path="/" component={Landing} />}
           <Route path="/login" component={Login} />
           <Route component={RedirectToLogin} />
         </Switch>

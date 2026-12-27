@@ -1,6 +1,7 @@
 export const pageLoaders = {
   notFound: () => import("@/pages/not-found"),
   login: () => import("@/pages/login"),
+  landing: () => import("@/pages/landing"),
   dashboard: () => import("@/pages/dashboard"),
   patients: () => import("@/pages/patients"),
   patientDetail: () => import("@/pages/patient-detail"),

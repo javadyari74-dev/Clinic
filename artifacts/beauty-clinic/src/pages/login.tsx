@@ -1,5 +1,5 @@
 import { useState, useEffect, FormEvent, type ReactNode } from "react";
-import { useLocation } from "wouter";
+import { Link, useLocation } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
 import { DEFAULT_CLINIC_NAME, fetchJson, usePlatformInfo } from "@/hooks/use-platform";
 import { Button } from "@/components/ui/button";
@@ -511,7 +511,11 @@ const cardClass = "rounded-3xl border-white/60 bg-card/95 backdrop-blur shadow-[
 
 export default function Login() {
   const info = usePlatformInfo();
-  const [tab, setTab] = useState<"owner" | "staff">(() => (localStorage.getItem(LOGIN_TAB_KEY) === "staff" || localStorage.getItem(CLINIC_CODE_KEY) ? "staff" : "owner"));
+  const [tab, setTab] = useState<"owner" | "staff">(() => {
+    // «شروع رایگان» در صفحهٔ معرفی: ثبت‌نام با پیامک
+    if (new URLSearchParams(window.location.search).has("start")) return "owner";
+    return localStorage.getItem(LOGIN_TAB_KEY) === "staff" || localStorage.getItem(CLINIC_CODE_KEY) ? "staff" : "owner";
+  });
 
   if (info.isLoading) {
     return (
@@ -573,6 +577,9 @@ export default function Login() {
           {tab === "owner" ? <OwnerLogin /> : <ClinicPeopleLogin />}
         </CardContent>
       </Card>
+      <Link href="/" className="mt-4 block text-center text-xs text-muted-foreground underline-offset-4 hover:underline">
+        آشنایی با نرم‌افزار و اشتراک‌ها
+      </Link>
     </Shell>
   );
 }

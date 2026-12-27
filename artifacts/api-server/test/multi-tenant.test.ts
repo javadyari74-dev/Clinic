@@ -542,11 +542,21 @@ describe("free period for new clinics and SMS packs", () => {
     expect(me.smsPacks.map((p: any) => p.key)).toEqual([packs.body[0].key, "small"]);
     // a plan with no price yet is neither listed nor sold
     expect(me.plans.map((p: any) => p.key)).not.toContain("pro_monthly");
+    // the public intro page shows the same plans, without logging in
+    const pub = await api("GET", "/platform/plans");
+    expect(pub.status).toBe(200);
+    expect(pub.body.plans.map((p: any) => p.key)).not.toContain("pro_monthly");
+    expect(pub.body.plans.map((p: any) => p.key)).not.toContain("trial");
+    expect(pub.body.features.length).toBeGreaterThan(10);
     expect((await api("POST", "/clinic/purchase-requests", { planKey: "pro_monthly" }, c.token)).status).toBe(400);
     const pro = (await api("GET", "/platform-admin/plans", undefined, t)).body.plans.find((p: any) => p.key === "pro_monthly");
     await api("PUT", "/platform-admin/plans/pro_monthly", { ...pro, priceToman: 350000 }, t);
     const listed = (await api("GET", "/clinic/me", undefined, c.token)).body.plans;
     expect(listed.find((p: any) => p.key === "pro_monthly").priceToman).toBe(350000);
+    const pubPro = (await api("GET", "/platform/plans")).body.plans.find((p: any) => p.key === "pro_monthly");
+    expect(pubPro.priceToman).toBe(350000);
+    expect(pubPro.features[0]).not.toBe("داشبورد"); // distinctive features first
+    expect(JSON.stringify(pubPro)).not.toMatch(/bazaar|myket|sortOrder/);
     // a plan request and an SMS request can wait side by side
     expect((await api("POST", "/clinic/purchase-requests", { planKey: "pro_monthly" }, c.token)).status).toBe(201);
     const req = await api("POST", "/clinic/purchase-requests", { smsPackKey: "small", note: "۱۲۳۴" }, c.token);
