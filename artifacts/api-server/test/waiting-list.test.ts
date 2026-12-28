@@ -78,6 +78,8 @@ vi.mock("../src/lib/sms", () => ({
   sendSms: sendSmsMock,
   fireAppointmentSms: fireAppointmentSmsMock,
   formatShamsiDateForSms: (ts: number) => `shamsi(${ts})`,
+  // desktop build: the default text stays as written
+  localizeDefaultText: (text: string) => Promise.resolve(text),
 }));
 vi.mock("../src/lib/activity", () => ({ logActivity: logActivityMock }));
 // شمارهٔ جلسه و بیعانه در کتابخانه‌های جداگانه‌اند (با تست یکپارچهٔ واقعی پوشش داده شده‌اند)

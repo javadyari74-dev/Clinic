@@ -251,6 +251,8 @@ export interface SmsPlatformHooks {
    * or null when the platform's patterns don't take it (the owner's switch).
    */
   patternClinicName(): Promise<string | null>;
+  /** Name of the current clinic, for the default message texts. */
+  clinicName(): Promise<string>;
 }
 
 // پترن‌های پنل مرکزی بین همهٔ مطب‌ها مشترک‌اند؛ نام مطب آخرین متغیر هر پیامک خودکار به بیمار است.
@@ -394,12 +396,30 @@ export async function setAppSetting(key: string, value: string | null): Promise<
     });
 }
 
+// متن‌های پیش‌فرض برای مطب دکتر یاری نوشته شده‌اند؛ در نسخهٔ آنلاین هر مطب نام خودش را
+// می‌گیرد و نشانی سایت مطب دکتر یاری از آن‌ها حذف می‌شود.
+const OWN_CLINIC_NAME = "مطب زیبایی دکتر یاری";
+const OWN_SITE = /\s*www\.drjavadyari\.ir/g;
+
+export async function localizeDefaultText(text: string): Promise<string> {
+  if (!platformHooks) return text;
+  const clinic = (await platformHooks.clinicName()).trim() || "مطب";
+  return text.split(OWN_CLINIC_NAME).join(clinic).replace(OWN_SITE, "");
+}
+
+export async function getDefaultTemplates(): Promise<Record<SmsTemplateName, string>> {
+  const result = {} as Record<SmsTemplateName, string>;
+  for (const name of Object.keys(DEFAULT_TEMPLATES) as SmsTemplateName[]) result[name] = await localizeDefaultText(DEFAULT_TEMPLATES[name]);
+  return result;
+}
+
 export async function getSmsTemplates(): Promise<Record<SmsTemplateName, string>> {
   const map = await readSettingsMap(Object.values(SMS_TEMPLATE_KEYS));
+  const defaults = await getDefaultTemplates();
   const result = {} as Record<SmsTemplateName, string>;
   for (const name of Object.keys(SMS_TEMPLATE_KEYS) as SmsTemplateName[]) {
     const stored = map.get(SMS_TEMPLATE_KEYS[name]);
-    result[name] = stored && stored.trim() ? stored : DEFAULT_TEMPLATES[name];
+    result[name] = stored && stored.trim() ? stored : defaults[name];
   }
   return result;
 }

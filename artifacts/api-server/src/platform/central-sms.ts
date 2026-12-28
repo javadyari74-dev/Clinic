@@ -115,6 +115,10 @@ export function installCentralSmsHooks(): void {
       const tenantId = currentTenantId();
       return tenantId === null ? "" : ((await getTenant(tenantId))?.name ?? "").trim();
     },
+    async clinicName() {
+      const tenantId = currentTenantId();
+      return tenantId === null ? "" : ((await getTenant(tenantId))?.name ?? "").trim();
+    },
     async patternCode(key) {
       return ((await getPlatformSetting(key)) ?? "").trim();
     },

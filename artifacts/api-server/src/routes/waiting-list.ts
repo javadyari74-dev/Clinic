@@ -13,7 +13,7 @@ import {
 } from "@workspace/api-zod";
 import { logActivity } from "../lib/activity";
 import { generateUniqueAppointmentCode } from "../lib/appointment-code";
-import { sendSms, formatShamsiDateForSms, fireAppointmentSms } from "../lib/sms";
+import { sendSms, formatShamsiDateForSms, fireAppointmentSms, localizeDefaultText } from "../lib/sms";
 import { nextSessionNumber, normalizeScheduledAt, assertPatientAndService, AppointmentInputError } from "../lib/appointment-details";
 import { recordDepositPayment, fireReferrerCommissionSms } from "../lib/payment-effects";
 
@@ -319,7 +319,7 @@ router.post("/waiting-list/:id/notify", async (req, res): Promise<void> => {
   const range = entry.preferredFrom
     ? ` (تاریخ موردنظر شما: ${formatShamsiDateForSms(entry.preferredFrom)}${entry.preferredTo && entry.preferredTo !== entry.preferredFrom ? ` تا ${formatShamsiDateForSms(entry.preferredTo)}` : ""})`
     : "";
-  const text = `${name} عزیز، جای خالی${service} در مطب زیبایی دکتر یاری آزاد شد${range}. برای رزرو نوبت لطفاً با ما تماس بگیرید.\nwww.drjavadyari.ir`;
+  const text = await localizeDefaultText(`${name} عزیز، جای خالی${service} در مطب زیبایی دکتر یاری آزاد شد${range}. برای رزرو نوبت لطفاً با ما تماس بگیرید.\nwww.drjavadyari.ir`);
 
   const result = await sendSms({
     to: entry.patientPhone ?? "",

@@ -523,6 +523,11 @@ describe("free period for new clinics and SMS packs", () => {
     // sign-up by SMS gets it too
     const signed = await signUp("09120000073", "مطب ثبت‌نامی");
     expect((await api("GET", "/clinic/me", undefined, signed.token)).body.plan.key).toBe("trial");
+    // its ready-made SMS texts carry its own name, never the desktop clinic's name or website
+    const tpl = (await api("GET", "/sms/templates", undefined, signed.token)).body;
+    expect(tpl.appointment).toContain("مطب ثبت‌نامی");
+    expect(tpl.defaults.birthday).toContain("مطب ثبت‌نامی");
+    expect(JSON.stringify(tpl)).not.toMatch(/drjavadyari|دکتر یاری/);
   });
 
   it("sells SMS packs apart from the plan: used after the monthly quota, kept across months", async () => {

@@ -17,7 +17,7 @@ import { logger } from "../lib/logger";
 import {
   SMS_SETTING_KEYS,
   SMS_TEMPLATE_KEYS,
-  DEFAULT_TEMPLATES,
+  getDefaultTemplates,
   type SmsTemplateName,
   getSmsSettings,
   getSmsTemplates,
@@ -295,7 +295,7 @@ router.post("/sms/owner-report/send-now", async (_req, res): Promise<void> => {
 
 router.get("/sms/templates", async (_req, res): Promise<void> => {
   const templates = await getSmsTemplates();
-  res.json({ ...templates, defaults: DEFAULT_TEMPLATES });
+  res.json({ ...templates, defaults: await getDefaultTemplates() });
 });
 
 router.put("/sms/templates", async (req, res): Promise<void> => {
@@ -312,7 +312,7 @@ router.put("/sms/templates", async (req, res): Promise<void> => {
   }
   await logActivity("update", "settings", 0, "قالب‌های پیامک به‌روزرسانی شد");
   const templates = await getSmsTemplates();
-  res.json({ ...templates, defaults: DEFAULT_TEMPLATES });
+  res.json({ ...templates, defaults: await getDefaultTemplates() });
 });
 
 // ── اعتبار پنل (تست اتصال) ────────────────────────────────────────────────────
