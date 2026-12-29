@@ -12,6 +12,8 @@ export interface SiteRoute {
   description: string;
   /** اولویت در sitemap */
   priority: number;
+  /** صفحهٔ مقاله: برای داده‌های ساختاریافتهٔ گوگل (Article) */
+  article?: { headline: string; published: string };
 }
 
 export interface FeatureSection {
@@ -31,6 +33,8 @@ export interface FeaturePage {
   sections: FeatureSection[];
   faq?: { q: string; a: string }[];
 }
+
+import { ARTICLES } from "./articles";
 
 export const BRAND = "نرم‌افزار مدیریت مطب زیبایی";
 
@@ -210,6 +214,8 @@ export const SITE_ROUTES: SiteRoute[] = [
     priority: 1,
   },
   ...FEATURE_PAGES.map((p) => ({ path: p.path, title: p.title, description: p.description, priority: 0.8 })),
+  { path: "/blog", title: `مقاله‌ها | ${BRAND}`, description: "مقاله‌های کاربردی برای مدیریت مطب و کلینیک زیبایی: حساب سود و زیان، نوبت‌دهی، پیگیری بیماران و پیامک.", priority: 0.6 },
+  ...ARTICLES.map((a) => ({ path: a.path, title: a.title, description: a.description, priority: 0.7, article: { headline: a.h1, published: a.published } })),
   { path: "/about", title: `درباره ما | ${BRAND}`, description: "دربارهٔ نرم‌افزار مدیریت مطب زیبایی: نرم‌افزاری که برای کار روزانهٔ یک مطب زیبایی واقعی ساخته شد و حالا آنلاین در اختیار همهٔ مطب‌هاست.", priority: 0.5 },
   { path: "/contact", title: `تماس با ما | ${BRAND}`, description: "راه‌های تماس با پشتیبانی و فروش نرم‌افزار مدیریت مطب زیبایی.", priority: 0.5 },
   { path: "/terms", title: `قوانین و حریم خصوصی | ${BRAND}`, description: "قوانین استفاده از نرم‌افزار مدیریت مطب زیبایی، شرایط اشتراک و نحوهٔ نگهداری و حفاظت از اطلاعات مطب‌ها.", priority: 0.3 },

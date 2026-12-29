@@ -40,6 +40,13 @@ describe("online index.html", () => {
     expect(data["@graph"][3].mainEntity[0].name).toBe("سؤال</script>");
   });
 
+  it("marks article pages as articles for search engines", () => {
+    const route: SiteRouteMeta = { path: "/blog/x", title: "عنوان", description: "توضیح", priority: 0.7, article: { headline: "سرتیتر", published: "2026-12-30" } };
+    const html = onlineIndexHtml(index, { name: "", origin, route });
+    const ld = JSON.parse(html.match(/<script type="application\/ld\+json">([^]*?)<\/script>/)![1]);
+    expect(ld).toMatchObject({ "@type": "Article", headline: "سرتیتر", datePublished: "2026-12-30", mainEntityOfPage: "https://cosmeticdoctors.ir/blog/x" });
+  });
+
   it("without a server render, the home page still carries the enamad seal", () => {
     const html = onlineIndexHtml(index, { name: "", origin, route: home });
     expect(html).toContain("https://trustseal.enamad.ir/logo.aspx?id=9567870&Code=gISnFPQ9xxOX1Wa2mabQG73FaHqxxIWZ' alt='' style='cursor:pointer' code='gISnFPQ9xxOX1Wa2mabQG73FaHqxxIWZ'></a>");

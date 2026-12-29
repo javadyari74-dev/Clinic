@@ -86,6 +86,7 @@ export function NavBar({ name, home = false }: { name: string; home?: boolean })
 
 
 const SITE_LINKS = [
+  { href: "/blog", label: "مقاله‌ها" },
   { href: "/about", label: "درباره ما" },
   { href: "/contact", label: "تماس با ما" },
   { href: "/terms", label: "قوانین و حریم خصوصی" },

@@ -25,6 +25,7 @@ export interface SiteRouteMeta {
   title: string;
   description: string;
   priority: number;
+  article?: { headline: string; published: string };
 }
 
 interface SsrModule {
@@ -90,6 +91,24 @@ export function onlineIndexHtml(html: string, o: PageOptions): string {
             ? [{ "@type": "FAQPage", mainEntity: o.faq.map((f) => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: f.a } })) }]
             : []),
         ],
+      }),
+    );
+  }
+  if (o.route?.article && url) {
+    const a = o.route.article;
+    head.push(
+      jsonLd({
+        "@context": "https://schema.org",
+        "@type": "Article",
+        headline: a.headline,
+        description: o.route.description,
+        datePublished: a.published,
+        dateModified: a.published,
+        inLanguage: "fa-IR",
+        mainEntityOfPage: url,
+        image: `${o.origin}/og-image.jpg`,
+        author: { "@type": "Organization", name, url: `${o.origin}/` },
+        publisher: { "@type": "Organization", name, logo: { "@type": "ImageObject", url: `${o.origin}/icons/icon-512.png` } },
       }),
     );
   }

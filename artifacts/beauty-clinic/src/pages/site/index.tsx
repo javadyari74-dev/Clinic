@@ -1,9 +1,10 @@
 import { useEffect, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
-import { ArrowLeft, Check, Mail, MapPin, Phone, Sparkles } from "lucide-react";
+import { ArrowLeft, BookOpen, Check, Clock, Mail, MapPin, Phone, Sparkles } from "lucide-react";
 import { usePlatformInfo } from "@/hooks/use-platform";
 import { NavBar, SiteFooter } from "@/components/site-chrome";
 import { BRAND, FEATURE_PAGES, featurePage, type FeaturePage } from "@/site/content";
+import { ARTICLES, article as findArticle, type Article, type ArticleBlock } from "@/site/articles";
 import { toPersianDigits } from "@/lib/format";
 import "@/styles/landing.css";
 
@@ -19,6 +20,9 @@ export default function SitePage() {
     window.scrollTo(0, 0);
   }, [path]);
   if (feature) return <FeatureView page={feature} />;
+  const post = findArticle(path);
+  if (post) return <ArticleView post={post} />;
+  if (path === "/blog") return <Blog />;
   if (path === "/about") return <About />;
   if (path === "/contact") return <Contact />;
   if (path === "/terms") return <Terms />;
@@ -109,6 +113,7 @@ function FeatureView({ page }: { page: FeaturePage }) {
             </dl>
           </section>
         )}
+        <RelatedArticles posts={ARTICLES.filter((a) => a.related.includes(page.path))} />
         <Cta />
         <nav aria-label="امکانات دیگر" className="mt-12">
           <h2 className="text-lg font-black">امکانات دیگر</h2>
@@ -123,6 +128,121 @@ function FeatureView({ page }: { page: FeaturePage }) {
             </li>
           </ul>
         </nav>
+      </article>
+    </Shell>
+  );
+}
+
+function RelatedArticles({ posts }: { posts: Article[] }) {
+  if (posts.length === 0) return null;
+  return (
+    <section className="mt-12">
+      <h2 className="text-2xl font-black">مقاله‌های مرتبط</h2>
+      <div className="mt-5 space-y-3">{posts.map((a) => <ArticleCard key={a.path} post={a} />)}</div>
+    </section>
+  );
+}
+
+function ArticleCard({ post }: { post: Article }) {
+  return (
+    <Link href={post.path} className="block rounded-[1.75rem] border bg-card p-6 transition hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-[0_24px_50px_-30px_rgba(190,24,93,0.6)]">
+      <h3 className="text-lg font-black leading-8">{post.h1}</h3>
+      <p className="mt-2 text-sm leading-7 text-muted-foreground">{post.description}</p>
+      <p className="mt-3 flex items-center gap-3 text-xs text-muted-foreground">
+        <span>{post.publishedFa}</span>
+        <span className="flex items-center gap-1"><Clock className="h-3.5 w-3.5" /> {toPersianDigits(post.readMinutes)} دقیقه مطالعه</span>
+      </p>
+    </Link>
+  );
+}
+
+function Blog() {
+  return (
+    <Shell>
+      <Hero kicker="مقاله‌ها" title="مقاله‌های مدیریت مطب زیبایی" intro="راهنماهای کاربردی برای اداره و پیشرفت مطب: حساب سود و زیان، نوبت‌دهی، پیگیری بیماران و پیامک." />
+      <div className="mt-12 space-y-4">{ARTICLES.map((a) => <ArticleCard key={a.path} post={a} />)}</div>
+      <Cta />
+    </Shell>
+  );
+}
+
+function Block({ b }: { b: ArticleBlock }) {
+  switch (b.t) {
+    case "h2":
+      return <h2 className="!mt-12 text-2xl font-black leading-[1.6] text-foreground">{b.text}</h2>;
+    case "p":
+      return <p>{b.text}</p>;
+    case "ul":
+      return <ul className="space-y-2 pr-5 [&>li]:list-disc">{b.items.map((i) => <li key={i}>{i}</li>)}</ul>;
+    case "ol":
+      return <ol className="space-y-2 pr-5 [&>li]:list-decimal">{b.items.map((i) => <li key={i}>{i}</li>)}</ol>;
+    case "box":
+      return (
+        <div className="rounded-3xl border border-primary/25 bg-primary/5 p-5 text-foreground">
+          {b.title && <p className="mb-2 text-sm font-bold text-primary">{b.title}</p>}
+          {b.lines.map((l) => <p key={l} className="font-bold leading-8">{l}</p>)}
+        </div>
+      );
+    case "table":
+      return (
+        <figure className="overflow-hidden rounded-3xl border bg-card">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="bg-muted/60 text-foreground">{b.rows[0].map((c, j) => <th key={c} className={j === 0 ? "px-4 py-3 text-right font-bold" : "px-4 py-3 text-left font-bold"}>{c}</th>)}</tr>
+            </thead>
+            <tbody>
+              {b.rows.slice(1).map((r, i) => (
+                <tr key={i} className={i === b.rows.length - 2 ? "border-t font-black text-foreground" : "border-t"}>
+                  {r.map((c, j) => <td key={j} className={j === 0 ? "px-4 py-3" : "px-4 py-3 text-left tabular-nums"}>{c}</td>)}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {b.caption && <figcaption className="border-t px-4 py-3 text-xs text-muted-foreground">{b.caption}</figcaption>}
+        </figure>
+      );
+  }
+}
+
+function ArticleView({ post }: { post: Article }) {
+  const related = FEATURE_PAGES.filter((p) => post.related.includes(p.path));
+  const others = ARTICLES.filter((a) => a.path !== post.path);
+  return (
+    <Shell>
+      <article>
+        <nav aria-label="مسیر" className="text-xs text-muted-foreground">
+          <Link href="/" className="hover:text-foreground">صفحهٔ اصلی</Link>
+          <span className="mx-2">/</span>
+          <Link href="/blog" className="hover:text-foreground">مقاله‌ها</Link>
+        </nav>
+        <header className="mt-6">
+          <h1 className="text-3xl font-black leading-[1.5] sm:text-4xl sm:leading-[1.45]">{post.h1}</h1>
+          <p className="mt-4 flex items-center gap-4 text-sm text-muted-foreground">
+            <span className="flex items-center gap-1.5"><BookOpen className="h-4 w-4" /> {post.publishedFa}</span>
+            <span className="flex items-center gap-1.5"><Clock className="h-4 w-4" /> {toPersianDigits(post.readMinutes)} دقیقه مطالعه</span>
+          </p>
+          <p className="mt-6 text-lg leading-9 text-foreground/90">{post.intro}</p>
+        </header>
+        <div className="mt-8 space-y-5 text-base leading-9 text-muted-foreground">
+          {post.blocks.map((b, i) => <Block key={i} b={b} />)}
+        </div>
+        {related.length > 0 && (
+          <div className="mt-8 flex flex-wrap gap-2">
+            {related.map((p) => (
+              <Link key={p.path} href={p.path} className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/5 px-4 py-2 text-sm font-bold text-primary hover:bg-primary/10">
+                {p.label}
+                <ArrowLeft className="h-4 w-4" />
+              </Link>
+            ))}
+          </div>
+        )}
+        <Cta />
+        {others.length > 0 && (
+          <section className="mt-12">
+            <h2 className="text-lg font-black">مقاله‌های دیگر</h2>
+            <div className="mt-4 space-y-3">{others.map((a) => <ArticleCard key={a.path} post={a} />)}</div>
+          </section>
+        )}
       </article>
     </Shell>
   );
