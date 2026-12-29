@@ -80,6 +80,8 @@ if (appDownloads) {
 // نسخهٔ آنلاین: عنوان و توضیح صفحه (و پیش‌نمایش لینک در اینستاگرام، تلگرام و گوگل) با نام سامانه،
 // نه نام مطبی که فایل index.html برایش نوشته شده است. ربات‌های پیش‌نمایش جاوااسکریپت اجرا نمی‌کنند.
 const ONLINE_TITLE = "نرم‌افزار مدیریت مطب زیبایی";
+// تأیید مالکیت دامنه در اینماد (enamad.ir): متاتگ صفحهٔ اصلی؛ فایل خالی 54096936.txt هم در public است
+const ENAMAD_CODE = "54096936";
 const ONLINE_DESCRIPTION = "نوبت‌دهی، پروندهٔ مراجع، صندوق و سود و زیان، بخش لیزر و پیامک خودکار برای مطب‌ها و کلینیک‌های زیبایی";
 const escapeHtml = (v: string) => v.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 let indexCache: { mtime: number; html: string } | null = null;
@@ -97,6 +99,7 @@ export function onlineIndexHtml(html: string, name: string, origin: string): str
     `<meta property="og:image:height" content="630" />`,
     `<meta property="og:locale" content="fa_IR" />`,
     `<meta name="twitter:card" content="summary_large_image" />`,
+    `<meta name="enamad" content="${ENAMAD_CODE}" />`,
   ].join("\n    ");
   return html
     .replace(/<title>[^<]*<\/title>/, `<title>${title}</title>`)

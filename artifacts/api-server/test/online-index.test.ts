@@ -13,6 +13,7 @@ describe("online index.html", () => {
     expect(html).not.toContain("دکتر یاری");
     expect(html).toContain("<title>نرم‌افزار مدیریت مطب زیبایی</title>");
     expect(html).toContain('<meta property="og:image" content="https://cosmeticdoctors.ir/og-image.jpg" />');
+    expect(html).toContain('<meta name="enamad" content="54096936" />');
     expect(onlineIndexHtml(index, 'نام "ویژه" <x>', "https://a.ir")).toContain("<title>نام &quot;ویژه&quot; &lt;x&gt;</title>");
   });
 });
