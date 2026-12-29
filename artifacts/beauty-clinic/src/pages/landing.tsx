@@ -4,14 +4,15 @@ import { useQuery } from "@tanstack/react-query";
 import {
   Sparkles, CalendarClock, Wallet, Zap, MessageSquareText, Globe2, LayoutTemplate, ShieldCheck, Users,
   Package, HeartHandshake, ArrowLeft, Check, Smartphone, Crown, UserRound, Stethoscope, Gift, Phone, BellRing,
-  TrendingUp, Database, Menu, X, Monitor, Apple, Download, Share, SquarePlus,
+  TrendingUp, Database, Monitor, Apple, Download, Share, SquarePlus,
 } from "lucide-react";
 import { fetchJson, usePlatformInfo } from "@/hooks/use-platform";
-import { ThemeToggle } from "@/components/theme-toggle";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { toPersianDigits } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import "@/styles/landing.css";
+import { NavBar, SiteFooter } from "@/components/site-chrome";
+import { FAQ } from "@/site/content";
 
 interface PublicPlan {
   key: string;
@@ -39,7 +40,8 @@ function period(days: number): string {
 function useReveal(): void {
   useEffect(() => {
     const els = Array.from(document.querySelectorAll<HTMLElement>(".lp-reveal"));
-    if (!("IntersectionObserver" in window)) {
+    // صفحه از قبل (نسخهٔ سرور) دیده شده: دوباره محو و ظاهر نشود
+    if (!("IntersectionObserver" in window) || (window as { __SSR_SHOWN__?: boolean }).__SSR_SHOWN__) {
       els.forEach((e) => e.classList.add("lp-in"));
       return;
     }
@@ -107,80 +109,6 @@ function CountUp({ to, suffix = "" }: { to: number; suffix?: string }) {
       {toPersianDigits(n)}
       {suffix}
     </span>
-  );
-}
-
-function Logo({ name }: { name: string }) {
-  return (
-    <Link href="/" className="flex items-center gap-2">
-      <span className="grid h-9 w-9 place-items-center rounded-full bg-gradient-to-br from-[#be185d] to-[#7f1d1d] shadow-[0_8px_20px_-8px_rgba(127,29,29,0.7)]">
-        <Sparkles className="h-4 w-4 text-white" />
-      </span>
-      <span className="hidden max-w-[14rem] truncate text-sm font-black min-[420px]:inline sm:text-base">{name}</span>
-    </Link>
-  );
-}
-
-const NAV = [
-  { href: "#features", label: "امکانات" },
-  { href: "#roles", label: "برای هر نفر" },
-  { href: "#how", label: "شروع کار" },
-  { href: "#pricing", label: "اشتراک‌ها" },
-  { href: "#apps", label: "دانلود اپ" },
-  { href: "#faq", label: "سؤالات" },
-];
-
-function NavBar({ name }: { name: string }) {
-  const [scrolled, setScrolled] = useState(false);
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    const on = () => setScrolled(window.scrollY > 12);
-    on();
-    window.addEventListener("scroll", on, { passive: true });
-    return () => window.removeEventListener("scroll", on);
-  }, []);
-  return (
-    <header className={cn("fixed inset-x-0 top-0 z-40 transition-all duration-300", scrolled ? "py-2" : "py-4")}>
-      <div
-        className={cn(
-          "mx-auto flex max-w-6xl items-center gap-3 rounded-full px-4 py-2 transition-all duration-300 sm:px-5",
-          scrolled ? "mx-3 border border-border/60 bg-background/75 shadow-lg backdrop-blur-xl sm:mx-auto" : "bg-transparent",
-        )}
-      >
-        <Logo name={name} />
-        <nav className="mr-6 hidden flex-1 items-center gap-1 md:flex">
-          {NAV.map((n) => (
-            <a key={n.href} href={n.href} className="rounded-full px-3 py-1.5 text-sm text-muted-foreground transition hover:bg-muted hover:text-foreground">
-              {n.label}
-            </a>
-          ))}
-        </nav>
-        <div className="mr-auto flex items-center gap-1.5 md:mr-0">
-          <ThemeToggle className="rounded-full" />
-          <Link href="/login" className="hidden rounded-full px-4 py-2 text-sm font-bold text-foreground transition hover:bg-muted sm:inline-flex">
-            ورود
-          </Link>
-          <Link href="/login?start=1" className="lp-ring inline-flex items-center gap-1 whitespace-nowrap rounded-full px-4 py-2 text-sm font-bold text-white shadow-[0_10px_30px_-10px_rgba(190,24,93,0.8)]">
-            شروع رایگان
-          </Link>
-          <button type="button" className="rounded-full p-2 md:hidden" onClick={() => setOpen((v) => !v)} aria-label="منو">
-            {open ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-          </button>
-        </div>
-      </div>
-      {open && (
-        <div className="mx-3 mt-2 rounded-3xl border bg-background/95 p-2 shadow-xl backdrop-blur-xl md:hidden">
-          {NAV.map((n) => (
-            <a key={n.href} href={n.href} onClick={() => setOpen(false)} className="block rounded-2xl px-4 py-3 text-sm hover:bg-muted">
-              {n.label}
-            </a>
-          ))}
-          <Link href="/login" className="block rounded-2xl px-4 py-3 text-sm font-bold hover:bg-muted">
-            ورود به حساب
-          </Link>
-        </div>
-      )}
-    </header>
   );
 }
 
@@ -274,7 +202,7 @@ function PhoneMockup() {
 const FEATURES: { icon: typeof Sparkles; title: string; text: string; wide?: boolean; tone: string }[] = [
   { icon: CalendarClock, title: "پرونده و نوبت‌دهی", text: "پروندهٔ کامل هر مراجع، تقویم نوبت‌ها، لیست انتظار و سابقهٔ همهٔ جلسه‌ها در یک نگاه.", wide: true, tone: "from-pink-500 to-rose-600" },
   { icon: Wallet, title: "صندوق و حسابداری", text: "دریافت‌ها، بدهی‌ها، هزینه‌ها و سود و زیان؛ بدون دفتر و ماشین‌حساب.", tone: "from-amber-500 to-orange-600" },
-  { icon: Zap, title: "بخش لیزر", text: "جلسه‌ها، شات‌ها، اپراتور و صندوق جدای لیزر.", tone: "from-fuchsia-500 to-purple-600" },
+  { icon: Zap, title: "بخش لیزر", text: "جلسه‌ها، اپراتور و کمیسیون، جلسهٔ بعد و صندوق جدای لیزر.", tone: "from-fuchsia-500 to-purple-600" },
   { icon: Globe2, title: "رزرو آنلاین", text: "یک لینک برای اینستاگرام؛ مراجع خودش وقت می‌گیرد.", tone: "from-sky-500 to-blue-600" },
   { icon: LayoutTemplate, title: "بخش‌ساز اختصاصی", text: "فرم مشاوره، رضایت‌نامه با امضا و نقشهٔ صورت و بدن را خودتان بسازید.", tone: "from-violet-500 to-indigo-600" },
   { icon: MessageSquareText, title: "پیامک خودکار", text: "یادآوری نوبت، تبریک تولد، رسید پرداخت و گزارش روزانه برای مدیر — بی‌آنکه کاری بکنید.", wide: true, tone: "from-emerald-500 to-teal-600" },
@@ -448,15 +376,7 @@ function PlanLine({ hot, children }: { hot: boolean; children: ReactNode }) {
   );
 }
 
-const FAQ = [
-  { q: "باید چیزی نصب کنم؟", a: "نه. نرم‌افزار در مرورگر گوشی، تبلت و کامپیوتر باز می‌شود؛ هر جا اینترنت باشد، مطب‌تان همراه شماست." },
-  { q: "اطلاعات مطب من امن است؟", a: "اطلاعات هر مطب در پایگاه دادهٔ جداگانهٔ خودش نگه داشته می‌شود، هر روز خودکار پشتیبان گرفته می‌شود و هر کارمند فقط بخش‌هایی را می‌بیند که شما اجازه داده‌اید." },
-  { q: "منشی و پزشک چطور وارد می‌شوند؟", a: "از بخش «کاربران» برای هر نفر حساب می‌سازید و با یک دکمه دسترسی منشی، پزشک یا حسابدار را می‌دهید. هر کس روی اسم خودش می‌زند و فقط رمزش را می‌نویسد." },
-  { q: "پیامک‌ها از کجا فرستاده می‌شوند؟", a: "از پنل پیامک سامانه؛ لازم نیست خودتان پنل بخرید یا تنظیم کنید. هر اشتراک سهمیهٔ ماهانه دارد و اگر بیشتر لازم شد، بستهٔ پیامک جدا می‌خرید." },
-  { q: "اطلاعات قبلی‌ام را می‌توانم بیاورم؟", a: "اگر از نسخهٔ رومیزی همین نرم‌افزار استفاده می‌کردید، فایل پشتیبانش را در بخش «پشتیبان‌گیری» وارد کنید تا مراجعین، نوبت‌ها و پرداخت‌ها منتقل شوند." },
-];
 
-const ENAMAD_SEAL = `<a referrerpolicy='origin' target='_blank' href='https://trustseal.enamad.ir/?id=9567870&Code=gISnFPQ9xxOX1Wa2mabQG73FaHqxxIWZ'><img referrerpolicy='origin' src='https://trustseal.enamad.ir/logo.aspx?id=9567870&Code=gISnFPQ9xxOX1Wa2mabQG73FaHqxxIWZ' alt='' style='cursor:pointer' code='gISnFPQ9xxOX1Wa2mabQG73FaHqxxIWZ'></a>`;
 
 type AppFile = { url: string; file: string; version: string | null; sizeMb: number } | null;
 
@@ -541,7 +461,7 @@ export default function Landing() {
 
   return (
     <div className="relative min-h-screen overflow-x-hidden bg-background text-foreground" dir="rtl">
-      <NavBar name={name} />
+      <NavBar name={name} home />
 
       {/* ── Hero ───────────────────────────────────────────── */}
       <section className="lp-grain relative overflow-hidden pb-16 pt-28 sm:pt-36">
@@ -732,7 +652,7 @@ export default function Landing() {
             {FAQ.map((f, i) => (
               <AccordionItem key={i} value={`q${i}`} className="rounded-3xl border bg-card px-5">
                 <AccordionTrigger className="text-right font-bold hover:no-underline">{f.q}</AccordionTrigger>
-                <AccordionContent className="leading-8 text-muted-foreground">{f.a}</AccordionContent>
+                <AccordionContent forceMount className="leading-8 text-muted-foreground data-[state=closed]:hidden">{f.a}</AccordionContent>
               </AccordionItem>
             ))}
           </Accordion>
@@ -758,20 +678,7 @@ export default function Landing() {
         </Reveal>
       </section>
 
-      <footer className="border-t">
-        <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 px-5 py-8 text-sm text-muted-foreground sm:flex-row">
-          <Logo name={name} />
-          {support && (
-            <a href={`tel:${support}`} className="flex items-center gap-1.5 hover:text-foreground">
-              <Phone className="h-4 w-4" />
-              پشتیبانی: <span dir="ltr">{toPersianDigits(support)}</span>
-            </a>
-          )}
-          <Link href="/login" className="hover:text-foreground">ورود به حساب</Link>
-          {/* نماد اعتماد الکترونیکی؛ عیناً همان کدی که اینماد داده */}
-          <div className="rounded-2xl bg-white p-1" dangerouslySetInnerHTML={{ __html: ENAMAD_SEAL }} />
-        </div>
-      </footer>
+      <SiteFooter name={name} support={support} />
     </div>
   );
 }

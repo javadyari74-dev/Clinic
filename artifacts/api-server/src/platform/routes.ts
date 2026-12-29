@@ -110,29 +110,35 @@ export const resolveClinic: RequestHandler = (req, res, next) => {
 // ── Public / clinic routes ─────────────────────────────────────────────────────
 const router: IRouter = Router();
 
+/** What the public pages read; the server also renders those pages with it for search engines. */
+export async function publicPlatformInfo() {
+  return {
+    multiTenant: true as const,
+    appName: await appName(),
+    supportPhone: (await getPlatformSetting("support_phone")) ?? "",
+    contactAddress: (await getPlatformSetting("contact_address")) ?? "",
+    contactEmail: (await getPlatformSetting("contact_email")) ?? "",
+    welcomeText: await welcomeText(),
+  };
+}
+
 router.get("/platform/info", async (_req, res) => {
   if (!isMultiTenant()) {
     res.json({ multiTenant: false });
     return;
   }
-  res.json({
-    multiTenant: true,
-    appName: await appName(),
-    supportPhone: (await getPlatformSetting("support_phone")) ?? "",
-    welcomeText: await welcomeText(),
-  });
+  res.json(await publicPlatformInfo());
 });
 
 /**
  * صفحهٔ معرفی سایت (بدون ورود): پلن‌هایی که فروشی‌اند، با همان قیمتی که مدیر سامانه گذاشته.
  * Feature keys come as their Persian labels; nothing about clinics is exposed.
  */
-router.get("/platform/plans", async (_req, res) => {
-  if (!isMultiTenant()) return void res.status(404).end();
+export async function publicPlans() {
   const label = new Map(FEATURES.map((f) => [f.key, f.label]));
   const core = new Set(FEATURES.filter((f) => f.core).map((f) => f.key));
   const plans = (await listPlans()).filter(isOnSale);
-  res.json({
+  return {
     features: FEATURES.map((f) => f.label),
     plans: plans.map((p) => ({
       key: p.key,
@@ -148,7 +154,12 @@ router.get("/platform/plans", async (_req, res) => {
       smsMonthlyQuota: p.smsMonthlyQuota,
       maxUsers: p.maxUsers,
     })),
-  });
+  };
+}
+
+router.get("/platform/plans", async (_req, res) => {
+  if (!isMultiTenant()) return void res.status(404).end();
+  res.json(await publicPlans());
 });
 
 // ── App downloads (Windows installer, Android APK) ─────────────────────────────
@@ -180,10 +191,14 @@ function newestDownload(dir: string, ext: string): DownloadInfo | null {
   };
 }
 
+export function publicDownloads() {
+  const dir = downloadsDir();
+  return { windows: dir ? newestDownload(dir, ".exe") : null, android: dir ? newestDownload(dir, ".apk") : null };
+}
+
 router.get("/platform/downloads", (_req, res) => {
   if (!isMultiTenant()) return void res.status(404).end();
-  const dir = downloadsDir();
-  res.json({ windows: dir ? newestDownload(dir, ".exe") : null, android: dir ? newestDownload(dir, ".apk") : null });
+  res.json(publicDownloads());
 });
 
 /** The sign-up page's line about the free period, only while it is on. */

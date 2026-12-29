@@ -11,6 +11,9 @@ export interface PlatformInfo {
   multiTenant: boolean;
   appName?: string;
   supportPhone?: string;
+  /** For the site's «تماس با ما» page */
+  contactAddress?: string;
+  contactEmail?: string;
   /** The owner's line about the free period for new clinics (empty when off) */
   welcomeText?: string;
 }

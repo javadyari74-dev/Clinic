@@ -16,10 +16,12 @@ import { AuthProvider, useAuth, type Permission } from "@/hooks/use-auth";
 import { pageLoaders, prefetchCommonRoutes } from "@/lib/page-loaders";
 import { PERMISSION_FEATURE, useFeatureLock, useClinicName, usePlatformInfo } from "@/hooks/use-platform";
 import { LockedPreview } from "@/components/locked-feature";
+import { siteRoute } from "@/site/content";
 
 const NotFound = lazy(pageLoaders.notFound);
 const Login = lazy(pageLoaders.login);
 const Landing = lazy(pageLoaders.landing);
+const SitePage = lazy(pageLoaders.site);
 const Dashboard = lazy(pageLoaders.dashboard);
 const Patients = lazy(pageLoaders.patients);
 const PatientDetail = lazy(pageLoaders.patientDetail);
@@ -57,7 +59,7 @@ const CustomSection = lazy(pageLoaders.customSection);
 
 function PageFallback() {
   return (
-    <div className="flex h-full w-full items-center justify-center py-24">
+    <div data-page-fallback className="flex h-full w-full items-center justify-center py-24">
       <Spinner className="size-8 text-muted-foreground" />
     </div>
   );
@@ -149,21 +151,27 @@ function isInstalledApp(): boolean {
 }
 
 // عنوان زبانهٔ مرورگر: نسخهٔ آنلاین نام همان مطب (یا نام برنامه پیش از ورود)
-function useDocumentTitle() {
+function useDocumentTitle(location: string, signedIn: boolean) {
   const info = usePlatformInfo();
   const clinicName = useClinicName();
   useEffect(() => {
     if (!info.data?.multiTenant) return;
+    // صفحه‌های عمومی سایت: همان عنوانی که برای گوگل نوشته شده
+    const site = siteRoute(location);
+    if (site && (location !== "/" || !signedIn)) {
+      document.title = site.title;
+      return;
+    }
     const title = clinicName || info.data.appName;
     if (title) document.title = title;
-  }, [info.data, clinicName]);
+  }, [info.data, clinicName, location, signedIn]);
 }
 
 function Router() {
   const { user } = useAuth();
   const [location] = useLocation();
   const platform = usePlatformInfo();
-  useDocumentTitle();
+  useDocumentTitle(location, Boolean(user));
 
   useEffect(() => {
     if (user) {
@@ -182,6 +190,15 @@ function Router() {
           <Route path="/f/:token" component={PublicForm} />
           <Route path="/b/:code" component={PublicBooking} />
         </Switch>
+      </Suspense>
+    );
+  }
+
+  // صفحه‌های عمومی سایت (درباره، تماس، قوانین، معرفی بخش‌ها) — با یا بدون ورود
+  if (location !== "/" && siteRoute(location)) {
+    return (
+      <Suspense fallback={<PageFallback />}>
+        <SitePage />
       </Suspense>
     );
   }

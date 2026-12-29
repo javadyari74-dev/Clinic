@@ -418,6 +418,8 @@ async function settingsResponse() {
   return {
     appName: (await getPlatformSetting("app_name")) ?? "",
     supportPhone: (await getPlatformSetting("support_phone")) ?? "",
+    contactAddress: (await getPlatformSetting("contact_address")) ?? "",
+    contactEmail: (await getPlatformSetting("contact_email")) ?? "",
     paymentInfo: (await getPlatformSetting("payment_info")) ?? "",
     smsUsername: (await getPlatformSetting(PLATFORM_SMS_KEYS.username)) ?? "",
     smsHasPassword: Boolean(await getPlatformSetting(PLATFORM_SMS_KEYS.password)),
@@ -447,6 +449,12 @@ router.put("/platform-admin/settings", async (req, res) => {
   }
   if (b.appName !== undefined) await setPlatformSetting("app_name", str(b.appName).slice(0, 80) || null);
   if (b.supportPhone !== undefined) await setPlatformSetting("support_phone", str(b.supportPhone).slice(0, 40) || null);
+  if (b.contactAddress !== undefined) await setPlatformSetting("contact_address", str(b.contactAddress).slice(0, 300) || null);
+  if (b.contactEmail !== undefined) {
+    const email = str(b.contactEmail);
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return void res.status(400).json({ message: "ایمیل درست نیست" });
+    await setPlatformSetting("contact_email", email.slice(0, 120) || null);
+  }
   if (b.paymentInfo !== undefined) await setPlatformSetting("payment_info", str(b.paymentInfo).slice(0, 400) || null);
   if (b.smsUsername !== undefined) await setPlatformSetting(PLATFORM_SMS_KEYS.username, str(b.smsUsername) || null);
   if (b.smsPassword) await setPlatformSetting(PLATFORM_SMS_KEYS.password, String(b.smsPassword));

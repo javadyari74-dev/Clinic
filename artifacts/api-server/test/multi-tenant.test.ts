@@ -323,6 +323,17 @@ describe("central SMS panel", () => {
     expect(await central.smsUsedThisMonth(a.id)).toBe(299);
   });
 
+  it("shows the contact address and email the owner sets on the site's contact page", async () => {
+    const adminToken = (await api("POST", "/platform-admin/login", { username: "owner", password: "very-long-password" })).body.token;
+    expect((await api("PUT", "/platform-admin/settings", { contactEmail: "not-an-email" }, adminToken)).status).toBe(400);
+    const set = await api("PUT", "/platform-admin/settings", { contactAddress: " تهران، خیابان نمونه ", contactEmail: "info@example.ir" }, adminToken);
+    expect(set.status).toBe(200);
+    expect(set.body).toMatchObject({ contactAddress: "تهران، خیابان نمونه", contactEmail: "info@example.ir" });
+    expect((await api("GET", "/platform/info")).body).toMatchObject({ contactAddress: "تهران، خیابان نمونه", contactEmail: "info@example.ir" });
+    await api("PUT", "/platform-admin/settings", { contactAddress: "", contactEmail: "" }, adminToken);
+    expect((await api("GET", "/platform/info")).body).toMatchObject({ contactAddress: "", contactEmail: "" });
+  });
+
   it("texts the owner once a day while the panel credit is below the alert line", async () => {
     const central = await import("../src/platform/central-sms");
     const adminToken = (await api("POST", "/platform-admin/login", { username: "owner", password: "very-long-password" })).body.token;

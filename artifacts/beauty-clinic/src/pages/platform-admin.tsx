@@ -73,6 +73,8 @@ interface FeatureDef { key: string; label: string; core: boolean }
 interface PlatformSettings {
   appName: string;
   supportPhone: string;
+  contactAddress?: string;
+  contactEmail?: string;
   smsUsername: string;
   smsHasPassword: boolean;
   smsFrom: string;
@@ -1240,14 +1242,22 @@ function SettingsTab({ api }: { api: Api }) {
             <Input value={v.appName} onChange={(e) => set("appName", e.target.value)} placeholder="نرم‌افزار مدیریت مطب زیبایی" />
           </div>
           <div className="space-y-1">
-            <Label className="text-xs">تلفن پشتیبانی / فروش (در صفحهٔ اشتراک)</Label>
+            <Label className="text-xs">تلفن پشتیبانی / فروش (در صفحهٔ اشتراک و «تماس با ما»)</Label>
             <Input value={v.supportPhone} onChange={(e) => set("supportPhone", e.target.value)} dir="ltr" />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs">نشانی (در صفحهٔ «تماس با ما» سایت)</Label>
+            <Textarea rows={2} value={v.contactAddress ?? ""} onChange={(e) => set("contactAddress", e.target.value)} placeholder="شهر، خیابان، …" maxLength={300} />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs">ایمیل (در صفحهٔ «تماس با ما» سایت)</Label>
+            <Input value={v.contactEmail ?? ""} onChange={(e) => set("contactEmail", e.target.value)} dir="ltr" placeholder="name@gmail.com" />
           </div>
           <div className="space-y-1">
             <Label className="text-xs">اطلاعات پرداخت کارت‌به‌کارت (در صفحهٔ خرید اشتراک مطب)</Label>
             <Textarea rows={2} value={v.paymentInfo ?? ""} onChange={(e) => set("paymentInfo", e.target.value)} placeholder="شمارهٔ کارت ۶۰۳۷-…  به نام …" maxLength={400} />
           </div>
-          <Button size="sm" disabled={busy} onClick={() => save({ appName: v.appName, supportPhone: v.supportPhone, paymentInfo: v.paymentInfo ?? "" })}>ذخیره</Button>
+          <Button size="sm" disabled={busy} onClick={() => save({ appName: v.appName, supportPhone: v.supportPhone, contactAddress: v.contactAddress ?? "", contactEmail: v.contactEmail ?? "", paymentInfo: v.paymentInfo ?? "" })}>ذخیره</Button>
         </CardContent>
       </Card>
 
