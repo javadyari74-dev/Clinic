@@ -1,3 +1,4 @@
+import fs from "fs";
 import path from "path";
 import express, { type Express } from "express";
 import cors from "cors";
@@ -5,6 +6,7 @@ import pinoHttp from "pino-http";
 import router from "./routes";
 import { logger } from "./lib/logger";
 import { isMultiTenant } from "@workspace/db";
+import { getPlatformSetting } from "./platform/store";
 import platformRouter, { downloadsDir, resolveClinic } from "./platform/routes";
 import platformAdminRouter from "./platform/admin-routes";
 import platformExtrasRouter from "./platform/extras-routes";
@@ -75,8 +77,49 @@ if (appDownloads) {
   }));
 }
 
+// نسخهٔ آنلاین: عنوان و توضیح صفحه (و پیش‌نمایش لینک در اینستاگرام، تلگرام و گوگل) با نام سامانه،
+// نه نام مطبی که فایل index.html برایش نوشته شده است. ربات‌های پیش‌نمایش جاوااسکریپت اجرا نمی‌کنند.
+const ONLINE_TITLE = "نرم‌افزار مدیریت مطب زیبایی";
+const ONLINE_DESCRIPTION = "نوبت‌دهی، پروندهٔ مراجع، صندوق و سود و زیان، بخش لیزر و پیامک خودکار برای مطب‌ها و کلینیک‌های زیبایی";
+const escapeHtml = (v: string) => v.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+let indexCache: { mtime: number; html: string } | null = null;
+
+export function onlineIndexHtml(html: string, name: string, origin: string): string {
+  const title = escapeHtml(name || ONLINE_TITLE);
+  const desc = escapeHtml(ONLINE_DESCRIPTION);
+  const meta = [
+    `<meta property="og:type" content="website" />`,
+    `<meta property="og:site_name" content="${title}" />`,
+    `<meta property="og:title" content="${title}" />`,
+    `<meta property="og:description" content="${desc}" />`,
+    `<meta property="og:image" content="${origin}/og-image.jpg" />`,
+    `<meta property="og:image:width" content="1200" />`,
+    `<meta property="og:image:height" content="630" />`,
+    `<meta property="og:locale" content="fa_IR" />`,
+    `<meta name="twitter:card" content="summary_large_image" />`,
+  ].join("\n    ");
+  return html
+    .replace(/<title>[^<]*<\/title>/, `<title>${title}</title>`)
+    .replace(/<meta name="description" content="[^"]*" \/>/, `<meta name="description" content="${desc}" />\n    ${meta}`);
+}
+
+async function sendIndex(req: express.Request, res: express.Response, dir: string): Promise<void> {
+  const file = path.join(dir, "index.html");
+  if (!isMultiTenant()) return void res.sendFile(file);
+  try {
+    const mtime = (await fs.promises.stat(file)).mtimeMs;
+    if (!indexCache || indexCache.mtime !== mtime) indexCache = { mtime, html: await fs.promises.readFile(file, "utf8") };
+    const name = ((await getPlatformSetting("app_name")) ?? "").trim();
+    res.type("html").setHeader("Cache-Control", "no-cache");
+    res.send(onlineIndexHtml(indexCache.html, name, `${req.protocol}://${req.get("host")}`));
+  } catch {
+    res.sendFile(file);
+  }
+}
+
 if (staticDir) {
-  app.use(express.static(staticDir));
+  app.get("/", (req, res) => void sendIndex(req, res, staticDir));
+  app.use(express.static(staticDir, { index: false }));
 
   // SPA fallback: any non-API GET request returns index.html so client-side
   // routing (wouter) works on hard refresh / deep links.
@@ -89,7 +132,7 @@ if (staticDir) {
       next();
       return;
     }
-    res.sendFile(path.join(staticDir, "index.html"));
+    void sendIndex(req, res, staticDir);
   });
 }
 
