@@ -82,11 +82,13 @@ if (appDownloads) {
 const ONLINE_TITLE = "نرم‌افزار مدیریت مطب زیبایی";
 // تأیید مالکیت دامنه در اینماد (enamad.ir): متاتگ صفحهٔ اصلی؛ فایل خالی 54096936.txt هم در public است
 const ENAMAD_CODE = "54096936";
+// نماد اعتماد الکترونیکی، عیناً همان کدی که اینماد داده (تغییر ندهید)
+const ENAMAD_SEAL = "<a referrerpolicy='origin' target='_blank' href='https://trustseal.enamad.ir/?id=9567870&Code=gISnFPQ9xxOX1Wa2mabQG73FaHqxxIWZ'><img referrerpolicy='origin' src='https://trustseal.enamad.ir/logo.aspx?id=9567870&Code=gISnFPQ9xxOX1Wa2mabQG73FaHqxxIWZ' alt='' style='cursor:pointer' code='gISnFPQ9xxOX1Wa2mabQG73FaHqxxIWZ'></a>";
 const ONLINE_DESCRIPTION = "نوبت‌دهی، پروندهٔ مراجع، صندوق و سود و زیان، بخش لیزر و پیامک خودکار برای مطب‌ها و کلینیک‌های زیبایی";
 const escapeHtml = (v: string) => v.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 let indexCache: { mtime: number; html: string } | null = null;
 
-export function onlineIndexHtml(html: string, name: string, origin: string): string {
+export function onlineIndexHtml(html: string, name: string, origin: string, home = false): string {
   const title = escapeHtml(name || ONLINE_TITLE);
   const desc = escapeHtml(ONLINE_DESCRIPTION);
   const meta = [
@@ -103,7 +105,9 @@ export function onlineIndexHtml(html: string, name: string, origin: string): str
   ].join("\n    ");
   return html
     .replace(/<title>[^<]*<\/title>/, `<title>${title}</title>`)
-    .replace(/<meta name="description" content="[^"]*" \/>/, `<meta name="description" content="${desc}" />\n    ${meta}`);
+    .replace(/<meta name="description" content="[^"]*" \/>/, `<meta name="description" content="${desc}" />\n    ${meta}`)
+    // صفحهٔ اصلی: نماد اینماد در خود HTML (React بعد از بارگذاری جایش را با صفحهٔ معرفی عوض می‌کند که همین نماد را پایینش دارد)
+    .replace('<div id="root"></div>', home ? `<div id="root"><div style="display:flex;justify-content:center;padding:24px">${ENAMAD_SEAL}</div></div>` : '<div id="root"></div>');
 }
 
 async function sendIndex(req: express.Request, res: express.Response, dir: string): Promise<void> {
@@ -114,7 +118,7 @@ async function sendIndex(req: express.Request, res: express.Response, dir: strin
     if (!indexCache || indexCache.mtime !== mtime) indexCache = { mtime, html: await fs.promises.readFile(file, "utf8") };
     const name = ((await getPlatformSetting("app_name")) ?? "").trim();
     res.type("html").setHeader("Cache-Control", "no-cache");
-    res.send(onlineIndexHtml(indexCache.html, name, `${req.protocol}://${req.get("host")}`));
+    res.send(onlineIndexHtml(indexCache.html, name, `${req.protocol}://${req.get("host")}`, req.path === "/"));
   } catch {
     res.sendFile(file);
   }

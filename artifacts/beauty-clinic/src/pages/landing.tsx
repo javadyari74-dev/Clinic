@@ -456,6 +456,8 @@ const FAQ = [
   { q: "اطلاعات قبلی‌ام را می‌توانم بیاورم؟", a: "اگر از نسخهٔ رومیزی همین نرم‌افزار استفاده می‌کردید، فایل پشتیبانش را در بخش «پشتیبان‌گیری» وارد کنید تا مراجعین، نوبت‌ها و پرداخت‌ها منتقل شوند." },
 ];
 
+const ENAMAD_SEAL = `<a referrerpolicy='origin' target='_blank' href='https://trustseal.enamad.ir/?id=9567870&Code=gISnFPQ9xxOX1Wa2mabQG73FaHqxxIWZ'><img referrerpolicy='origin' src='https://trustseal.enamad.ir/logo.aspx?id=9567870&Code=gISnFPQ9xxOX1Wa2mabQG73FaHqxxIWZ' alt='' style='cursor:pointer' code='gISnFPQ9xxOX1Wa2mabQG73FaHqxxIWZ'></a>`;
+
 type AppFile = { url: string; file: string; version: string | null; sizeMb: number } | null;
 
 /** Windows installer, Android APK (when the server has them) and the iPhone home-screen app. */
@@ -766,6 +768,8 @@ export default function Landing() {
             </a>
           )}
           <Link href="/login" className="hover:text-foreground">ورود به حساب</Link>
+          {/* نماد اعتماد الکترونیکی؛ عیناً همان کدی که اینماد داده */}
+          <div className="rounded-2xl bg-white p-1" dangerouslySetInnerHTML={{ __html: ENAMAD_SEAL }} />
         </div>
       </footer>
     </div>
