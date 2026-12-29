@@ -14,8 +14,8 @@ if (keystorePropsFile.exists()) {
 // Online app (flavor "online"): the address of your server and the store
 // package name. Set them in gradle.properties or on the command line, e.g.
 //   gradle assembleOnlineRelease -PonlineServerUrl=https://app.example.ir
-def onlineServerUrl = (findProperty("onlineServerUrl") ?: "https://app.example.ir").toString().replaceAll('/+$', "")
-def onlineApplicationId = (findProperty("onlineApplicationId") ?: "ir.doctoryari.clinic.online").toString()
+def onlineServerUrl = (findProperty("onlineServerUrl") ?: "https://cosmeticdoctors.ir").toString().replaceAll('/+$', "")
+def onlineApplicationId = (findProperty("onlineApplicationId") ?: "ir.cosmeticdoctors.app").toString()
 if (!onlineServerUrl.startsWith("https://")) {
     throw new GradleException("onlineServerUrl must start with https:// (got: ${onlineServerUrl})")
 }

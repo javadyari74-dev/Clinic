@@ -12,8 +12,11 @@ services:
     environment:
       MULTI_TENANT: "1"
       PLATFORM_DATA_DIR: /data
+      DOWNLOADS_DIR: /downloads
     volumes:
       - clinic-data:/data
+      # Windows installer and Android APK, downloaded from the site's /downloads/
+      - ./downloads:/downloads:ro
 
   caddy:
     image: caddy:2

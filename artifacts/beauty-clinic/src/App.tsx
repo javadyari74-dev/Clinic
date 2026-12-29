@@ -141,6 +141,13 @@ function Protected({
   );
 }
 
+// برنامهٔ نصب‌شده (ویندوز، اندروید، یا وب‌اپ روی صفحهٔ اصلی آیفون): بدون صفحهٔ معرفی، مستقیم صفحهٔ ورود
+function isInstalledApp(): boolean {
+  if (/CosmeticDoctorsDesktop|DoctorYariClinicAndroid/.test(navigator.userAgent)) return true;
+  const nav = navigator as Navigator & { standalone?: boolean };
+  return nav.standalone === true || window.matchMedia?.("(display-mode: standalone)").matches === true;
+}
+
 // عنوان زبانهٔ مرورگر: نسخهٔ آنلاین نام همان مطب (یا نام برنامه پیش از ورود)
 function useDocumentTitle() {
   const info = usePlatformInfo();
@@ -194,7 +201,7 @@ function Router() {
     return (
       <Suspense fallback={<PageFallback />}>
         <Switch>
-          {platform.data?.multiTenant && <Route path="/" component={Landing} />}
+          {platform.data?.multiTenant && !isInstalledApp() && <Route path="/" component={Landing} />}
           <Route path="/login" component={Login} />
           <Route component={RedirectToLogin} />
         </Switch>

@@ -1,0 +1,29 @@
+appId: ir.cosmeticdoctors.desktop
+productName: CosmeticDoctors
+directories:
+  output: release
+  buildResources: build
+files:
+  - main.cjs
+  - offline.html
+  - package.json
+  - build/icon.png
+compression: maximum
+# icon and version details are set by build/after-pack.cjs (works on Linux without wine)
+afterPack: build/after-pack.cjs
+win:
+  target:
+    - nsis
+  icon: build/icon.ico
+  signAndEditExecutable: false
+  artifactName: CosmeticDoctors-Setup-${version}.${ext}
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: مدیریت مطب زیبایی
+  # electron-builder's NSIS has no complete Persian language file; the wizard is English, the app is Persian.
+  installerLanguages:
+    - en_US

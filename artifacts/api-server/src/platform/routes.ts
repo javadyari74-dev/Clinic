@@ -1,5 +1,7 @@
 // Online-mode routes: clinic sign-up and owner login by SMS code, the
 // clinic's plan, and resolving which clinic a request belongs to.
+import fs from "node:fs";
+import path from "node:path";
 import { Router, type IRouter, type RequestHandler } from "express";
 import jwt from "jsonwebtoken";
 import { eq } from "drizzle-orm";
@@ -147,6 +149,41 @@ router.get("/platform/plans", async (_req, res) => {
       maxUsers: p.maxUsers,
     })),
   });
+});
+
+// ── App downloads (Windows installer, Android APK) ─────────────────────────────
+// Files in DOWNLOADS_DIR (deploy/downloads on the server) are served at /downloads/;
+// the site shows a download button only for the apps that are there.
+export function downloadsDir(): string | null {
+  return process.env["DOWNLOADS_DIR"]?.trim() || null;
+}
+
+type DownloadInfo = { url: string; file: string; version: string | null; sizeMb: number };
+
+function newestDownload(dir: string, ext: string): DownloadInfo | null {
+  let best: { file: string; mtime: number; size: number } | null = null;
+  try {
+    for (const file of fs.readdirSync(dir)) {
+      if (!file.toLowerCase().endsWith(ext) || file.startsWith(".")) continue;
+      const st = fs.statSync(path.join(dir, file));
+      if (st.isFile() && (!best || st.mtimeMs > best.mtime)) best = { file, mtime: st.mtimeMs, size: st.size };
+    }
+  } catch {
+    return null;
+  }
+  if (!best) return null;
+  return {
+    url: `/downloads/${encodeURIComponent(best.file)}`,
+    file: best.file,
+    version: best.file.match(/(\d+\.\d+\.\d+)/)?.[1] ?? null,
+    sizeMb: Math.max(0.1, Math.round((best.size / 1048576) * 10) / 10),
+  };
+}
+
+router.get("/platform/downloads", (_req, res) => {
+  if (!isMultiTenant()) return void res.status(404).end();
+  const dir = downloadsDir();
+  res.json({ windows: dir ? newestDownload(dir, ".exe") : null, android: dir ? newestDownload(dir, ".apk") : null });
 });
 
 /** The sign-up page's line about the free period, only while it is on. */

@@ -5,7 +5,7 @@ import pinoHttp from "pino-http";
 import router from "./routes";
 import { logger } from "./lib/logger";
 import { isMultiTenant } from "@workspace/db";
-import platformRouter, { resolveClinic } from "./platform/routes";
+import platformRouter, { downloadsDir, resolveClinic } from "./platform/routes";
 import platformAdminRouter from "./platform/admin-routes";
 import platformExtrasRouter from "./platform/extras-routes";
 import publicFormRouter from "./platform/form-routes";
@@ -59,6 +59,21 @@ if (isMultiTenant()) {
   app.use("/api", platformAdminRouter);
 }
 app.use("/api", router);
+
+// نصب‌کنندهٔ ویندوز و APK اندروید (نسخهٔ آنلاین): فایل‌های پوشهٔ DOWNLOADS_DIR
+const appDownloads = isMultiTenant() ? downloadsDir() : null;
+if (appDownloads) {
+  app.use("/downloads", express.static(appDownloads, {
+    fallthrough: false,
+    dotfiles: "ignore",
+    index: false,
+    setHeaders(res, filePath) {
+      res.setHeader("Content-Disposition", `attachment; filename="${path.basename(filePath).replace(/"/g, "")}"`);
+      if (filePath.endsWith(".apk")) res.setHeader("Content-Type", "application/vnd.android.package-archive");
+      res.setHeader("Cache-Control", "no-cache");
+    },
+  }));
+}
 
 if (staticDir) {
   app.use(express.static(staticDir));

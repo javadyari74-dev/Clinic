@@ -1,0 +1,21 @@
+{
+  "name": "cosmetic-doctors-desktop",
+  "productName": "CosmeticDoctors",
+  "version": "1.0.0",
+  "description": "CosmeticDoctors - beauty clinic management",
+  "author": "cosmeticdoctors.ir",
+  "main": "main.cjs",
+  "private": true,
+  "serverUrl": "https://cosmeticdoctors.ir",
+  "scripts": {
+    "start": "electron .",
+    "pack": "electron-builder --win --x64 --dir",
+    "dist": "npm run pack && makensis -DVERSION=%npm_package_version% installer.nsi",
+    "dist:linux": "npm run pack && makensis -DVERSION=$npm_package_version installer.nsi"
+  },
+  "devDependencies": {
+    "electron": "33.4.11",
+    "electron-builder": "25.1.8",
+    "resedit": "^2.0.3"
+  }
+}

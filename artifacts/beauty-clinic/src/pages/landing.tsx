@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   Sparkles, CalendarClock, Wallet, Zap, MessageSquareText, Globe2, LayoutTemplate, ShieldCheck, Users,
   Package, HeartHandshake, ArrowLeft, Check, Smartphone, Crown, UserRound, Stethoscope, Gift, Phone, BellRing,
-  TrendingUp, Database, Menu, X,
+  TrendingUp, Database, Menu, X, Monitor, Apple, Download, Share, SquarePlus,
 } from "lucide-react";
 import { fetchJson, usePlatformInfo } from "@/hooks/use-platform";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -126,6 +126,7 @@ const NAV = [
   { href: "#roles", label: "برای هر نفر" },
   { href: "#how", label: "شروع کار" },
   { href: "#pricing", label: "اشتراک‌ها" },
+  { href: "#apps", label: "دانلود اپ" },
   { href: "#faq", label: "سؤالات" },
 ];
 
@@ -455,6 +456,75 @@ const FAQ = [
   { q: "اطلاعات قبلی‌ام را می‌توانم بیاورم؟", a: "اگر از نسخهٔ رومیزی همین نرم‌افزار استفاده می‌کردید، فایل پشتیبانش را در بخش «پشتیبان‌گیری» وارد کنید تا مراجعین، نوبت‌ها و پرداخت‌ها منتقل شوند." },
 ];
 
+type AppFile = { url: string; file: string; version: string | null; sizeMb: number } | null;
+
+/** Windows installer, Android APK (when the server has them) and the iPhone home-screen app. */
+function AppDownloads() {
+  const q = useQuery({
+    queryKey: ["/api/platform/downloads"],
+    queryFn: () => fetchJson<{ windows: AppFile; android: AppFile }>("/api/platform/downloads"),
+    staleTime: 5 * 60_000,
+  });
+  const [iosHelp, setIosHelp] = useState(false);
+  const fa = (f: NonNullable<AppFile>) => (
+    <>
+      {f.version && <>نسخهٔ <bdi dir="ltr">{toPersianDigits(f.version)}</bdi> · </>}
+      <bdi dir="ltr">{toPersianDigits(String(f.sizeMb))}</bdi> مگابایت
+    </>
+  );
+  const card = "flex flex-col rounded-[2rem] border bg-card p-6 shadow-[0_20px_50px_-30px_rgba(190,24,93,0.45)]";
+  const btn = "mt-5 inline-flex w-full items-center justify-center gap-2 rounded-full px-5 py-3 text-sm font-bold transition";
+  const soon = <span className={cn(btn, "cursor-default bg-muted text-muted-foreground")}>به‌زودی</span>;
+  return (
+    <div className="grid gap-5 md:grid-cols-3">
+      <Reveal className={card}>
+        <div className="grid h-14 w-14 place-items-center rounded-2xl bg-gradient-to-br from-sky-500 to-blue-700 text-white"><Monitor className="h-7 w-7" /></div>
+        <h3 className="mt-4 text-xl font-black">ویندوز</h3>
+        <p className="mt-2 flex-1 text-sm leading-7 text-muted-foreground">برنامهٔ نصبی برای کامپیوتر پذیرش و مطب، با آیکون روی دسکتاپ. ویندوز ۱۰ و ۱۱.</p>
+        {q.data?.windows ? (
+          <>
+            <a href={q.data.windows.url} download className={cn(btn, "lp-ring text-white")}><Download className="h-4 w-4" />دانلود برای ویندوز</a>
+            <p className="mt-2 text-center text-xs text-muted-foreground">{fa(q.data.windows)}</p>
+            <p className="mt-3 rounded-2xl bg-muted/60 p-3 text-xs leading-6 text-muted-foreground">
+              اگر ویندوز پیغام «Windows protected your PC» داد، روی «More info» و بعد «Run anyway» بزنید.
+            </p>
+          </>
+        ) : soon}
+      </Reveal>
+      <Reveal className={card} delay={100}>
+        <div className="grid h-14 w-14 place-items-center rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-700 text-white"><Smartphone className="h-7 w-7" /></div>
+        <h3 className="mt-4 text-xl font-black">اندروید</h3>
+        <p className="mt-2 flex-1 text-sm leading-7 text-muted-foreground">اپلیکیشن اندروید برای گوشی و تبلت؛ همان حساب و همان اطلاعات.</p>
+        {q.data?.android ? (
+          <>
+            <a href={q.data.android.url} download className={cn(btn, "lp-ring text-white")}><Download className="h-4 w-4" />دانلود فایل APK</a>
+            <p className="mt-2 text-center text-xs text-muted-foreground">{fa(q.data.android)}</p>
+            <p className="mt-3 rounded-2xl bg-muted/60 p-3 text-xs leading-6 text-muted-foreground">
+              بعد از دانلود فایل را باز کنید؛ اگر گوشی پرسید، اجازهٔ «نصب برنامه‌های ناشناس» را بدهید.
+            </p>
+          </>
+        ) : soon}
+      </Reveal>
+      <Reveal className={card} delay={200}>
+        <div className="grid h-14 w-14 place-items-center rounded-2xl bg-gradient-to-br from-zinc-600 to-zinc-900 text-white"><Apple className="h-7 w-7" /></div>
+        <h3 className="mt-4 text-xl font-black">آیفون و آیپد</h3>
+        <p className="mt-2 flex-1 text-sm leading-7 text-muted-foreground">وب‌اپ روی صفحهٔ اصلی گوشی: با آیکون خودش، تمام‌صفحه و بدون نوار مرورگر باز می‌شود.</p>
+        <button type="button" onClick={() => setIosHelp((v) => !v)} className={cn(btn, "border bg-background hover:bg-muted")}>
+          <SquarePlus className="h-4 w-4" />{iosHelp ? "بستن راهنما" : "راهنمای نصب روی آیفون"}
+        </button>
+        {iosHelp && (
+          <ol className="mt-4 space-y-3 text-sm leading-7">
+            <li className="flex gap-2"><b className="text-primary">۱.</b><span>همین سایت را در <b>Safari</b> باز کنید.</span></li>
+            <li className="flex gap-2"><b className="text-primary">۲.</b><span>دکمهٔ اشتراک‌گذاری <Share className="inline h-4 w-4 align-[-3px] text-sky-600" /> را پایین (یا بالای) صفحه بزنید.</span></li>
+            <li className="flex gap-2"><b className="text-primary">۳.</b><span>گزینهٔ <b dir="ltr">Add to Home Screen</b> را بزنید (ممکن است با کمی پایین رفتن پیدا شود).</span></li>
+            <li className="flex gap-2"><b className="text-primary">۴.</b><span>روی <b dir="ltr">Add</b> بزنید؛ آیکون «مدیریت مطب» روی صفحهٔ اصلی می‌آید.</span></li>
+          </ol>
+        )}
+      </Reveal>
+    </div>
+  );
+}
+
 export default function Landing() {
   const info = usePlatformInfo();
   const name = info.data?.appName || "نرم‌افزار مدیریت مطب زیبایی";
@@ -627,6 +697,16 @@ export default function Landing() {
             ))}
           </div>
         </div>
+      </section>
+
+      {/* ── Apps ───────────────────────────────────────────── */}
+      <section id="apps" className="mx-auto max-w-6xl scroll-mt-24 px-5 pt-20 sm:pt-28">
+        <Reveal className="mx-auto mb-10 max-w-2xl text-center">
+          <p className="text-sm font-bold text-primary">دانلود اپلیکیشن</p>
+          <h2 className="mt-2 text-3xl font-black sm:text-4xl">روی کامپیوتر، اندروید و آیفون</h2>
+          <p className="mt-4 text-muted-foreground">با یک حساب روی همهٔ دستگاه‌ها وارد شوید؛ اطلاعات همه‌جا یکی است و همزمان به‌روز می‌شود.</p>
+        </Reveal>
+        <AppDownloads />
       </section>
 
       {/* ── Pricing ────────────────────────────────────────── */}

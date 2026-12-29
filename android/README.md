@@ -60,7 +60,7 @@ cd android
 | `standalone` (مستقل) | `assembleStandaloneRelease` | سرور و پایگاه داده داخل خود گوشی؛ بدون اینترنت کار می‌کند (حدود ۳۳ مگابایت) |
 | `online` (برای بازار و مایکت) | `assembleOnlineRelease -PonlineServerUrl=https://دامنهٔ-شما` | فقط سرور آنلاین شما را باز می‌کند؛ بدون Node.js (کمتر از ۱ مگابایت) |
 
-نسخهٔ آنلاین فقط با `https` کار می‌کند. نام بستهٔ آن پیش‌فرض `ir.doctoryari.clinic.online` است و با
+نسخهٔ آنلاین فقط با `https` کار می‌کند. نام بستهٔ آن پیش‌فرض `ir.cosmeticdoctors.app` و نشانی پیش‌فرض `https://cosmeticdoctors.ir` است و با
 `-PonlineApplicationId=...` عوض می‌شود (بعد از انتشار در فروشگاه دیگر عوضش نکنید). نام برنامه در
 `app/src/online/res/values/strings.xml` است. برای نسخهٔ آنلاین دو دستور `node android/scripts/...`
 لازم نیست.

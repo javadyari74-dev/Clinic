@@ -553,6 +553,19 @@ describe("free period for new clinics and SMS packs", () => {
     expect(pub.body.plans.map((p: any) => p.key)).not.toContain("pro_monthly");
     expect(pub.body.plans.map((p: any) => p.key)).not.toContain("trial");
     expect(pub.body.features.length).toBeGreaterThan(10);
+    // app downloads: none until the files are on the server, then the newest of each
+    delete process.env["DOWNLOADS_DIR"];
+    expect((await api("GET", "/platform/downloads")).body).toEqual({ windows: null, android: null });
+    const dl = fs.mkdtempSync(path.join(os.tmpdir(), "dl-"));
+    fs.writeFileSync(path.join(dl, "CosmeticDoctors-Setup-1.0.0.exe"), Buffer.alloc(2 * 1048576));
+    fs.writeFileSync(path.join(dl, "CosmeticDoctors-1.0.0.apk"), "old");
+    fs.utimesSync(path.join(dl, "CosmeticDoctors-1.0.0.apk"), new Date(2000, 1, 1), new Date(2000, 1, 1));
+    fs.writeFileSync(path.join(dl, "CosmeticDoctors-1.1.0.apk"), "new");
+    process.env["DOWNLOADS_DIR"] = dl;
+    const apps = (await api("GET", "/platform/downloads")).body;
+    delete process.env["DOWNLOADS_DIR"];
+    expect(apps.windows).toEqual({ url: "/downloads/CosmeticDoctors-Setup-1.0.0.exe", file: "CosmeticDoctors-Setup-1.0.0.exe", version: "1.0.0", sizeMb: 2 });
+    expect(apps.android).toMatchObject({ file: "CosmeticDoctors-1.1.0.apk", version: "1.1.0" });
     expect((await api("POST", "/clinic/purchase-requests", { planKey: "pro_monthly" }, c.token)).status).toBe(400);
     const pro = (await api("GET", "/platform-admin/plans", undefined, t)).body.plans.find((p: any) => p.key === "pro_monthly");
     await api("PUT", "/platform-admin/plans/pro_monthly", { ...pro, priceToman: 350000 }, t);
