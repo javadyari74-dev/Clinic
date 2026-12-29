@@ -160,7 +160,7 @@ function Blog() {
   return (
     <Shell>
       <Hero kicker="مقاله‌ها" title="مقاله‌های مدیریت مطب زیبایی" intro="راهنماهای کاربردی برای اداره و پیشرفت مطب: حساب سود و زیان، نوبت‌دهی، پیگیری بیماران و پیامک." />
-      <div className="mt-12 space-y-4">{ARTICLES.map((a) => <ArticleCard key={a.path} post={a} />)}</div>
+      <div className="mt-12 space-y-4">{[...ARTICLES].reverse().map((a) => <ArticleCard key={a.path} post={a} />)}</div>
       <Cta />
     </Shell>
   );
