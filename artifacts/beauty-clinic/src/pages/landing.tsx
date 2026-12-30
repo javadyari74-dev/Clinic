@@ -10,6 +10,7 @@ import { fetchJson, usePlatformInfo } from "@/hooks/use-platform";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { toPersianDigits } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { periodLabel } from "@/lib/plan-period";
 import "@/styles/landing.css";
 import { NavBar, SiteFooter } from "@/components/site-chrome";
 import { FAQ } from "@/site/content";
@@ -28,13 +29,6 @@ interface PublicPlan {
 
 const fa = (n: number) => toPersianDigits(n.toLocaleString("en-US"));
 
-function period(days: number): string {
-  if (days >= 360 && days <= 370) return "سالانه";
-  if (days >= 28 && days <= 31) return "ماهانه";
-  if (days >= 88 && days <= 93) return "سه‌ماهه";
-  if (days >= 178 && days <= 186) return "شش‌ماهه";
-  return `${toPersianDigits(days)} روزه`;
-}
 
 /** Sections fade up as they scroll into view. */
 function useReveal(): void {
@@ -335,7 +329,7 @@ function Pricing({ welcome }: { welcome?: string }) {
                     ) : (
                       <>
                         <span className="text-3xl font-black">{fa(p.priceToman)}</span>
-                        <span className={cn("mr-1 text-sm", hot ? "text-white/80" : "text-muted-foreground")}>تومان · {period(p.durationDays)}</span>
+                        <span className={cn("mr-1 text-sm", hot ? "text-white/80" : "text-muted-foreground")}>تومان · {periodLabel(p.durationDays)}</span>
                       </>
                     )}
                   </p>

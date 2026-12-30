@@ -395,7 +395,7 @@ router.post("/clinic/purchase-requests", requireAdmin, async (req, res) => {
   if (tenantId === null) return void res.status(404).end();
   const note = String(req.body?.note ?? "").trim().slice(0, 300) || null;
   if (req.body?.smsPackKey) {
-    const pack = (await listSmsPacks()).find((p) => p.active && p.key === String(req.body.smsPackKey));
+    const pack = (await listSmsPacks()).find((p) => p.active && p.priceToman > 0 && p.key === String(req.body.smsPackKey));
     if (!pack) return void res.status(400).json({ message: "بستهٔ پیامک را انتخاب کنید" });
     // یک درخواست بستهٔ پیامک در انتظار برای هر مطب (درخواست اشتراک جداست)
     await exec("DELETE FROM purchase_requests WHERE tenant_id = ? AND status = 'pending' AND sms_count > 0", [tenantId]);

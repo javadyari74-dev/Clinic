@@ -46,6 +46,7 @@ const Laser = lazy(pageLoaders.laser);
 const ClientErrors = lazy(pageLoaders.clientErrors);
 const ActivityLog = lazy(pageLoaders.activityLog);
 const Subscription = lazy(pageLoaders.subscription);
+const AccountSecurity = lazy(pageLoaders.accountSecurity);
 const PlatformAdmin = lazy(pageLoaders.platformAdmin);
 const PublicForm = lazy(() => import("@/pages/public-form"));
 const PublicBooking = lazy(() => import("@/pages/public-booking"));
@@ -380,6 +381,9 @@ function Router() {
               <Protected adminOnly>
                 <Subscription />
               </Protected>
+            </Route>
+            <Route path="/account-security">
+              <AccountSecurity />
             </Route>
             {/* بخش‌های دلخواه مدیر سامانه؛ دسترسی را خود صفحه و سرور بررسی می‌کنند */}
             <Route path="/s/:key">

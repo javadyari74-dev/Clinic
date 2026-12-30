@@ -33,6 +33,7 @@ export const pageLoaders = {
   clientErrors: () => import("@/pages/client-errors"),
   activityLog: () => import("@/pages/activity-log"),
   subscription: () => import("@/pages/subscription"),
+  accountSecurity: () => import("@/pages/account-security"),
   platformAdmin: () => import("@/pages/platform-admin"),
   customSection: () => import("@/pages/custom-section"),
 };
@@ -67,6 +68,7 @@ const routeLoaders: Record<string, () => Promise<unknown>> = {
   "/client-errors": pageLoaders.clientErrors,
   "/activity-log": pageLoaders.activityLog,
   "/subscription": pageLoaders.subscription,
+  "/account-security": pageLoaders.accountSecurity,
 };
 
 const prefetched = new Set<string>();

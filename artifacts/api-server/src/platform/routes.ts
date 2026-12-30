@@ -5,7 +5,7 @@ import path from "node:path";
 import { Router, type IRouter, type RequestHandler } from "express";
 import jwt from "jsonwebtoken";
 import { eq } from "drizzle-orm";
-import { announcementsForTenant, applyWelcomeOffer, getMenuLayout, getWelcomeOffer, listSmsPacks } from "./extras";
+import { announcementsForTenant, getMenuLayout, getWelcomeOffer, listSmsPacks } from "./extras";
 import { currentTenantId, db, isMultiTenant, runWithClinicDb, usersTable } from "@workspace/db";
 import { signToken, verifyToken, requireAuth, requireAdmin } from "../lib/auth";
 import { normalizePhone } from "../lib/sms";
@@ -13,10 +13,11 @@ import { logger } from "../lib/logger";
 import { FEATURES, effectivePlan, isOnSale, listPlans } from "./plans";
 import { findLoginTenant, refreshTenantLogins } from "./logins";
 import { allow, blocked, clear, record } from "./throttle";
+import { accountRouter, giveWelcomeOnce, ownerByPhone, ownerUsernameForPhone, passwordError, usernameError } from "./accounts";
 import { smsUsedThisMonth } from "./central-sms";
 import { requestOtp, verifyOtp } from "./otp";
 import { createTenant, getClinicDb, getTenant, getTenantByCode, getTenantByOwnerPhone, clinicDbPath, touchTenant, type TenantRow } from "./tenants";
-import { exec, getPlatformSetting } from "./store";
+import { exec, getPlatformSetting, q1 } from "./store";
 
 const SECRET = process.env.JWT_SECRET ?? process.env.SESSION_SECRET ?? "dev-only-insecure-secret";
 export const DEFAULT_APP_NAME = "نرم‌افزار مدیریت مطب زیبایی";
@@ -75,11 +76,19 @@ export const resolveClinic: RequestHandler = (req, res, next) => {
           return;
         }
         tenantId = tenant.id;
+        // مدیر مطب با شمارهٔ موبایل فعلی‌اش (اگر نام کاربری‌اش چیز دیگری است)
+        const phone = /^[0-9+۰-۹]{10,14}$/.test(String(req.body?.username ?? "").trim()) ? normalizePhone(String(req.body.username)) : null;
+        const ownerName = phone ? await ownerUsernameForPhone(tenant, phone) : null;
+        if (ownerName && req.body) req.body.username = ownerName;
       } else {
         // بدون کد مطب: مطب از روی نام کاربری و رمز پیدا می‌شود
         const username = toLatinDigits(String(req.body?.username ?? "")).trim();
         if (req.body) req.body.username = username;
-        const match = await findLoginTenant(username, String(req.body?.password ?? ""));
+        // شمارهٔ موبایل + رمز: مدیر مطبی که این شماره را دارد
+        const phone = /^[0-9+]{10,14}$/.test(username) ? normalizePhone(username) : null;
+        const owner = phone ? await ownerByPhone(phone, String(req.body?.password ?? "")) : null;
+        if (owner && req.body) req.body.username = owner.username;
+        const match = owner ? ({ kind: "one", tenantId: owner.tenantId } as const) : await findLoginTenant(username, String(req.body?.password ?? ""));
         if (match.kind === "none") {
           res.status(401).json({ message: "نام کاربری یا رمز عبور اشتباه است" });
           return;
@@ -322,28 +331,74 @@ router.post("/platform/signup", async (req, res) => {
     res.status(400).json({ message: "نام مطب را وارد کنید (۲ تا ۸۰ حرف)" });
     return;
   }
+  // رمز اختیاری: از این به بعد با شماره + رمز هم وارد می‌شود (بی‌پیامک)
+  const password = String(req.body?.password ?? "");
+  const pwError = password ? passwordError(password) : null;
+  if (pwError) return void res.status(400).json({ message: pwError });
+  const ownerName = String(req.body?.ownerName ?? "").trim().slice(0, 80) || null;
   if (await getTenantByOwnerPhone(phone)) {
     res.status(409).json({ message: "برای این شماره قبلاً مطب ثبت شده است؛ وارد شوید" });
     return;
   }
   let tenant: TenantRow;
   try {
-    tenant = await createTenant({ name, ownerPhone: phone });
+    tenant = await createTenant({ name, ownerPhone: phone, ownerPassword: password || undefined, ownerName });
     await refreshTenantLogins(tenant.id).catch(() => {});
   } catch (err) {
     logger.error({ err }, "Clinic sign-up failed");
     res.status(500).json({ message: "ثبت مطب انجام نشد؛ دوباره تلاش کنید" });
     return;
   }
-  await exec("INSERT INTO subscription_events (tenant_id, plan_key, source, note) VALUES (?, NULL, 'signup', 'ثبت‌نام')", [tenant.id]);
-  try {
-    await applyWelcomeOffer(tenant);
-  } catch (err) {
-    logger.error({ err, tenantId: tenant.id }, "Welcome free period was not given");
-  }
+  await exec("INSERT INTO subscription_events (tenant_id, plan_key, source, note) VALUES (?, NULL, 'signup', ?)", [
+    tenant.id,
+    password ? "ثبت‌نام با موبایل و رمز" : "ثبت‌نام با موبایل",
+  ]);
+  await giveWelcomeOnce(tenant, phone);
   const login = await ownerLogin(tenant);
   res.status(201).json({ ...login, clinic: { code: tenant.code, name: tenant.name } });
 });
+
+const SIGNUPS_PER_IP = 3;
+const SIGNUP_WINDOW = 24 * 3600_000;
+
+/**
+ * Sign-up with a username and password, without a mobile number. The welcome
+ * free period waits until they add and confirm a number (account security page),
+ * so made-up accounts don't each get one.
+ */
+router.post("/platform/signup-username", async (req, res) => {
+  if (!isMultiTenant()) return void res.status(404).end();
+  const who = `signup-user:${clientIp(req)}`;
+  if (blocked(who, SIGNUPS_PER_IP)) {
+    res.status(429).json({ message: "از این اینترنت امروز چند حساب ساخته شده است؛ فردا دوباره امتحان کنید یا با شمارهٔ موبایل ثبت‌نام کنید" });
+    return;
+  }
+  const username = toLatinDigits(String(req.body?.username ?? "")).trim().toLowerCase();
+  const password = String(req.body?.password ?? "");
+  const name = String(req.body?.clinicName ?? "").trim();
+  const ownerName = String(req.body?.ownerName ?? "").trim().slice(0, 80) || null;
+  const error = usernameError(username) ?? passwordError(password) ?? (name.length < 2 || name.length > 80 ? "نام مطب را وارد کنید (۲ تا ۸۰ حرف)" : null);
+  if (error) return void res.status(400).json({ message: error });
+  if (await q1("SELECT 1 FROM user_logins WHERE username = ?", [username])) {
+    res.status(409).json({ message: "این نام کاربری گرفته شده است؛ نام دیگری انتخاب کنید" });
+    return;
+  }
+  let tenant: TenantRow;
+  try {
+    tenant = await createTenant({ name, ownerPhone: null, ownerUsername: username, ownerPassword: password, ownerName, welcomePending: true });
+    await refreshTenantLogins(tenant.id);
+  } catch (err) {
+    logger.error({ err }, "Clinic sign-up with a username failed");
+    res.status(500).json({ message: "ثبت مطب انجام نشد؛ دوباره تلاش کنید" });
+    return;
+  }
+  record(who, SIGNUP_WINDOW);
+  await exec("INSERT INTO subscription_events (tenant_id, plan_key, source, note) VALUES (?, NULL, 'signup', 'ثبت‌نام با نام کاربری')", [tenant.id]);
+  const login = await ownerLogin(tenant);
+  res.status(201).json({ ...login, clinic: { code: tenant.code, name: tenant.name } });
+});
+
+router.use(accountRouter);
 
 // The clinic's plan, for the app's menu locks and the upgrade screen.
 router.get("/clinic/me", requireAuth, async (_req, res) => {
@@ -373,7 +428,7 @@ router.get("/clinic/me", requireAuth, async (_req, res) => {
       /** A plan only the owner gives (the free period): the app shows days left instead of «renew» */
       forSale: eff.plan.forSale,
     },
-    smsPacks: (await listSmsPacks()).filter((p) => p.active).map((p) => ({ key: p.key, name: p.name, count: p.count, priceToman: p.priceToman })),
+    smsPacks: (await listSmsPacks()).filter((p) => p.active && p.priceToman > 0).map((p) => ({ key: p.key, name: p.name, count: p.count, priceToman: p.priceToman })),
     features: FEATURES,
     supportPhone: (await getPlatformSetting("support_phone")) ?? "",
     paymentInfo: (await getPlatformSetting("payment_info")) ?? "",

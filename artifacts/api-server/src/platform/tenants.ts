@@ -13,7 +13,10 @@ export interface TenantRow {
   id: number;
   code: string;
   name: string;
-  owner_phone: string;
+  /** null: signed up with a username and no mobile number yet */
+  owner_phone: string | null;
+  owner_name?: string | null;
+  welcome_pending?: number | null;
   owner_user_id: number | null;
   /** SMS bought in packs: used after the plan's monthly quota, never expires */
   sms_extra?: number | null;
@@ -120,25 +123,37 @@ async function uniqueCode(): Promise<string> {
 
 /**
  * Registers a clinic: a registry row, its own database, and the owner's
- * admin account (username = owner's mobile number; they log in with an SMS
- * code, or with a password they set later).
+ * admin account (username = owner's mobile number, or the username they chose;
+ * they log in with an SMS code or a password).
  */
-export async function createTenant(args: { name: string; ownerPhone: string }): Promise<TenantRow> {
+export async function createTenant(args: {
+  name: string;
+  /** null: signed up with a username, no mobile number yet */
+  ownerPhone: string | null;
+  /** Default: the mobile number */
+  ownerUsername?: string;
+  /** Default: a random one (they log in with an SMS code) */
+  ownerPassword?: string;
+  ownerName?: string | null;
+  welcomePending?: boolean;
+}): Promise<TenantRow> {
+  const username = args.ownerUsername ?? args.ownerPhone;
+  if (!username) throw new Error("owner needs a username or a mobile number");
   const code = await uniqueCode();
   const { lastId } = await exec(
-    "INSERT INTO tenants (code, name, owner_phone, status) VALUES (?, ?, ?, 'active')",
-    [code, args.name.trim(), args.ownerPhone],
+    "INSERT INTO tenants (code, name, owner_phone, owner_name, welcome_pending, status) VALUES (?, ?, ?, ?, ?, 'active')",
+    [code, args.name.trim(), args.ownerPhone, args.ownerName?.trim() || null, args.welcomePending ? 1 : 0],
   );
   const tenantId = lastId;
   try {
     const ownerUserId = await withClinic(tenantId, async () => {
       const db = await getClinicDb(tenantId);
-      const randomPassword = crypto.randomBytes(18).toString("base64url");
+      const password = args.ownerPassword || crypto.randomBytes(18).toString("base64url");
       const [user] = await db
         .insert(usersTable)
         .values({
-          username: args.ownerPhone,
-          password: await bcrypt.hash(randomPassword, 10),
+          username,
+          password: await bcrypt.hash(password, 10),
           role: "admin",
           permissions: "[]",
           isActive: true,

@@ -45,7 +45,7 @@ const SCHEMA = [
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     code TEXT NOT NULL UNIQUE,
     name TEXT NOT NULL,
-    owner_phone TEXT NOT NULL UNIQUE,
+    owner_phone TEXT UNIQUE,
     owner_user_id INTEGER,
     status TEXT NOT NULL DEFAULT 'active',
     plan_key TEXT,
@@ -120,6 +120,54 @@ export async function ensurePlatformSchema(): Promise<void> {
   // پلن‌هایی که مشتری نمی‌تواند بخرد (مثل دورهٔ رایگان) و پیامک‌های خریداری‌شده جدا از سهمیهٔ ماهانه
   await addColumn("plans", "for_sale", "INTEGER NOT NULL DEFAULT 1");
   await addColumn("tenants", "sms_extra", "INTEGER NOT NULL DEFAULT 0");
+  // ثبت‌نام بدون شماره: مطب می‌تواند شمارهٔ مدیر نداشته باشد
+  await makeOwnerPhoneOptional();
+  await addColumn("tenants", "owner_name", "TEXT");
+  // ثبت‌نام با نام کاربری: دورهٔ رایگان خوش‌آمد تا تأیید شمارهٔ موبایل می‌ماند
+  await addColumn("tenants", "welcome_pending", "INTEGER NOT NULL DEFAULT 0");
+  await exec(`CREATE TABLE IF NOT EXISTS user_security (
+    tenant_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    phone TEXT,
+    two_factor INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL DEFAULT (unixepoch()),
+    PRIMARY KEY (tenant_id, user_id)
+  )`);
+  await addColumn("user_security", "username", "TEXT");
+  // هر شماره فقط یک بار دورهٔ رایگان خوش‌آمد می‌گیرد
+  await exec(`CREATE TABLE IF NOT EXISTS welcome_phones (
+    phone TEXT PRIMARY KEY,
+    tenant_id INTEGER,
+    created_at INTEGER NOT NULL DEFAULT (unixepoch())
+  )`);
+  await exec("INSERT OR IGNORE INTO welcome_phones (phone, tenant_id) SELECT owner_phone, id FROM tenants WHERE owner_phone IS NOT NULL");
+}
+
+/**
+ * Older registries made owner_phone NOT NULL. SQLite can't drop that in place,
+ * so the table is copied once (same columns, ids and id sequence) in one transaction.
+ */
+async function makeOwnerPhoneOptional(): Promise<void> {
+  const cols = await q<{ name: string; notnull: number }>("PRAGMA table_info(tenants)");
+  if (!cols.some((c) => c.name === "owner_phone" && Number(c.notnull) === 1)) return;
+  const row = await q1<{ sql: string }>("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'tenants'");
+  if (!row?.sql) return;
+  const createNew = row.sql
+    .replace(/owner_phone\s+TEXT\s+NOT\s+NULL\s+UNIQUE/i, "owner_phone TEXT UNIQUE")
+    .replace(/^CREATE TABLE\s+(IF NOT EXISTS\s+)?["`]?tenants["`]?/i, "CREATE TABLE tenants_new");
+  if (createNew === row.sql || !/owner_phone TEXT UNIQUE/.test(createNew)) throw new Error("tenants table: unexpected schema");
+  const names = cols.map((c) => `"${c.name}"`).join(", ");
+  const seq = Number((await q1<{ seq: number }>("SELECT seq FROM sqlite_sequence WHERE name = 'tenants'"))?.seq ?? 0);
+  await platformClient().batch(
+    [
+      createNew,
+      `INSERT INTO tenants_new (${names}) SELECT ${names} FROM tenants`,
+      "DROP TABLE tenants",
+      "ALTER TABLE tenants_new RENAME TO tenants",
+      { sql: "UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'tenants'", args: [seq] },
+    ],
+    "write",
+  );
 }
 
 export async function getPlatformSetting(key: string): Promise<string | null> {

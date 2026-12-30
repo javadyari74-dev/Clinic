@@ -15,6 +15,7 @@ import { formatShamsiDate, toPersianDigits } from "@/lib/format";
 import { FEATURE_LABELS, useClinic, usePlatformInfo, type PlanSummary, type SmsPackSummary } from "@/hooks/use-platform";
 import { Crown, Check, Copy, Gift, MessageSquare, Users, Phone } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { periodLabel } from "@/lib/plan-period";
 
 const toman = (n: number) => toPersianDigits(Math.round(n).toLocaleString("en-US"));
 
@@ -32,7 +33,7 @@ function PlanCard({ plan, current, onBuy }: { plan: PlanSummary; current: boolea
         <CardDescription>
           {plan.isFree
             ? "رایگان"
-            : `${toman(plan.priceToman)} تومان / ${plan.durationDays >= 365 ? "سالانه" : `${toPersianDigits(plan.durationDays)} روز`}`}
+            : `${toman(plan.priceToman)} تومان / ${periodLabel(plan.durationDays)}`}
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-1 flex-col gap-2 text-sm">

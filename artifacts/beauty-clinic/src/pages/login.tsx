@@ -1,13 +1,13 @@
 import { useState, useEffect, FormEvent, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
-import { useAuth } from "@/hooks/use-auth";
+import { useAuth, type LoginError } from "@/hooks/use-auth";
 import { DEFAULT_CLINIC_NAME, fetchJson, usePlatformInfo } from "@/hooks/use-platform";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
-import { Sparkles, Eye, EyeOff, Smartphone, Users, Gift, Crown, UserRound, Zap, ArrowRight, Building2 } from "lucide-react";
+import { Sparkles, Eye, EyeOff, Smartphone, Users, Gift, Crown, UserRound, Zap, ArrowRight, Building2, UserPlus, AtSign, ShieldCheck, Info } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ThemeToggle } from "@/components/theme-toggle";
 
@@ -29,17 +29,32 @@ function ErrorLine({ error }: { error: string | null }) {
   );
 }
 
-function PasswordInput({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+function PasswordInput({
+  value,
+  onChange,
+  id = "password",
+  placeholder = "رمز عبور را وارد کنید",
+  required = true,
+  autoComplete = "current-password",
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  id?: string;
+  placeholder?: string;
+  required?: boolean;
+  autoComplete?: string;
+}) {
   const [show, setShow] = useState(false);
   return (
     <div className="relative">
       <Input
-        id="password"
+        id={id}
         type={show ? "text" : "password"}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        placeholder="رمز عبور را وارد کنید"
-        required
+        placeholder={placeholder}
+        required={required}
+        autoComplete={autoComplete}
         className="text-right pl-10"
       />
       <button
@@ -55,7 +70,59 @@ function PasswordInput({ value, onChange }: { value: string; onChange: (v: strin
   );
 }
 
-/** Username + password (single-clinic version, and staff of an online clinic). */
+/** Two-step login: after a right password, the code texted to the person's own mobile. */
+interface SecondStepState { phoneHint: string; message: string; resendIn: number }
+
+function useSecondStep() {
+  const [step, setStep] = useState<SecondStepState | null>(null);
+  const [code, setCode] = useState("");
+  const [wait, setWait] = useState(0);
+  useEffect(() => {
+    if (wait <= 0) return;
+    const t = setTimeout(() => setWait((s) => s - 1), 1000);
+    return () => clearTimeout(t);
+  }, [wait]);
+  /** true when the error asked for the code (it is then shown instead of an error) */
+  function take(err: unknown): boolean {
+    const e = err as LoginError;
+    if (e?.code !== "two_factor_required") return false;
+    setStep({ phoneHint: e.phoneHint ?? "", message: e.message, resendIn: e.resendIn ?? 60 });
+    setWait(e.resendIn ?? 60);
+    setCode("");
+    return true;
+  }
+  return { step, code, setCode, wait, take, reset: () => { setStep(null); setCode(""); } };
+}
+
+function SecondStepFields({ s, onResend, busy }: { s: ReturnType<typeof useSecondStep>; onResend: () => void; busy: boolean }) {
+  if (!s.step) return null;
+  return (
+    <div className="space-y-2 rounded-2xl border border-primary/30 bg-primary/5 p-3" data-testid="two-factor-step">
+      <div className="flex items-center gap-1.5 text-sm font-bold">
+        <ShieldCheck className="h-4 w-4 text-primary" />
+        ورود دو مرحله‌ای
+      </div>
+      <p className="text-xs text-muted-foreground">{s.step.message}</p>
+      <Input
+        id="two-factor-code"
+        inputMode="numeric"
+        autoComplete="one-time-code"
+        value={s.code}
+        onChange={(e) => s.setCode(e.target.value)}
+        placeholder="کد ۵ رقمی"
+        required
+        autoFocus
+        dir="ltr"
+        className="text-center tracking-[0.5em] text-lg"
+      />
+      <button type="button" className="text-xs text-primary disabled:text-muted-foreground" disabled={s.wait > 0 || busy} onClick={onResend}>
+        {s.wait > 0 ? `ارسال دوباره (${s.wait.toLocaleString("fa-IR")})` : "ارسال دوبارهٔ کد"}
+      </button>
+    </div>
+  );
+}
+
+/** Username (or the owner's mobile number) + password (single-clinic version, and online clinics). */
 function PasswordLogin({ withClinicCode }: { withClinicCode: boolean }) {
   const { login, isLoading } = useAuth();
   const [, setLocation] = useLocation();
@@ -66,20 +133,26 @@ function PasswordLogin({ withClinicCode }: { withClinicCode: boolean }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const second = useSecondStep();
 
-  async function handleSubmit(e: FormEvent) {
-    e.preventDefault();
+  async function submit(withCode: boolean) {
     setError(null);
     try {
       const code = toLatinDigits(clinicCode).trim();
-      await login(toLatinDigits(username).trim(), password, askCode && code ? code : undefined);
+      await login(toLatinDigits(username).trim(), password, askCode && code ? code : undefined, withCode ? toLatinDigits(second.code).trim() : undefined);
       if (askCode && code) localStorage.setItem(CLINIC_CODE_KEY, code);
       if (withClinicCode) localStorage.setItem(LOGIN_TAB_KEY, "staff");
       setLocation("/");
     } catch (err: unknown) {
+      if (second.take(err)) return;
       if ((err as { code?: string } | null)?.code === "clinic_code_required") setNeedCode(true);
       setError(err instanceof Error ? err.message : "خطا در ورود");
     }
+  }
+
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    void submit(Boolean(second.step));
   }
 
   return (
@@ -100,13 +173,16 @@ function PasswordLogin({ withClinicCode }: { withClinicCode: boolean }) {
         </div>
       )}
       <div className="space-y-2">
-        <Label htmlFor="username">نام کاربری</Label>
+        <Label htmlFor="username">{withClinicCode ? "نام کاربری یا موبایل" : "نام کاربری"}</Label>
         <Input
           id="username"
           type="text"
           value={username}
-          onChange={(e) => setUsername(e.target.value)}
-          placeholder={withClinicCode ? "نام کاربری (مدیر مطب: شمارهٔ موبایل)" : "نام کاربری را وارد کنید"}
+          onChange={(e) => {
+            setUsername(e.target.value);
+            second.reset();
+          }}
+          placeholder={withClinicCode ? "نام کاربری یا شمارهٔ موبایل مدیر مطب" : "نام کاربری را وارد کنید"}
           required
           autoFocus={!askCode}
           className="text-right"
@@ -114,11 +190,12 @@ function PasswordLogin({ withClinicCode }: { withClinicCode: boolean }) {
       </div>
       <div className="space-y-2">
         <Label htmlFor="password">رمز عبور</Label>
-        <PasswordInput value={password} onChange={setPassword} />
+        <PasswordInput value={password} onChange={(v) => { setPassword(v); second.reset(); }} />
       </div>
+      <SecondStepFields s={second} busy={isLoading} onResend={() => void submit(false)} />
       <ErrorLine error={error} />
       <Button type="submit" className="w-full" disabled={isLoading}>
-        {isLoading ? "در حال ورود..." : "ورود"}
+        {isLoading ? "در حال ورود..." : second.step ? "تأیید و ورود" : "ورود"}
       </Button>
     </form>
   );
@@ -154,6 +231,7 @@ function ClinicPeopleLogin() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [typed, setTyped] = useState(false);
+  const second = useSecondStep();
 
   async function lookup(value: string, quiet = false) {
     setBusy(true);
@@ -189,17 +267,22 @@ function ClinicPeopleLogin() {
     setError(null);
   }
 
-  async function signIn(e: FormEvent) {
-    e.preventDefault();
+  async function submit(withCode: boolean) {
     if (!clinic || !picked) return;
     setError(null);
     try {
-      await login(picked.username, password, clinic.code);
+      await login(picked.username, password, clinic.code, withCode ? toLatinDigits(second.code).trim() : undefined);
       localStorage.setItem(LOGIN_TAB_KEY, "staff");
       setLocation("/");
     } catch (err) {
+      if (second.take(err)) return;
       setError(err instanceof Error ? err.message : "خطا در ورود");
     }
+  }
+
+  function signIn(e: FormEvent) {
+    e.preventDefault();
+    void submit(Boolean(second.step));
   }
 
   if (typed) {
@@ -268,6 +351,7 @@ function ClinicPeopleLogin() {
                       setPicked(u);
                       setPassword("");
                       setError(null);
+                      second.reset();
                     }}
                     className="flex min-h-16 flex-col items-center justify-center gap-1 rounded-2xl border bg-background px-2 py-2 text-center shadow-sm transition hover:border-primary active:scale-[0.98]"
                   >
@@ -285,7 +369,7 @@ function ClinicPeopleLogin() {
         <form onSubmit={signIn} className="space-y-4">
           <div className="flex items-center gap-2">
             {clinic && clinic.users.length > 1 && (
-              <button type="button" onClick={() => setPicked(null)} className="rounded-full p-1 text-muted-foreground hover:bg-muted" aria-label="انتخاب شخص دیگر">
+              <button type="button" onClick={() => { setPicked(null); second.reset(); }} className="rounded-full p-1 text-muted-foreground hover:bg-muted" aria-label="انتخاب شخص دیگر">
                 <ArrowRight className="h-4 w-4" />
               </button>
             )}
@@ -295,11 +379,12 @@ function ClinicPeopleLogin() {
           </div>
           <div className="space-y-2">
             <Label htmlFor="password">رمز عبور</Label>
-            <PasswordInput value={password} onChange={setPassword} />
+            <PasswordInput value={password} onChange={(v) => { setPassword(v); second.reset(); }} />
           </div>
+          <SecondStepFields s={second} busy={isLoading} onResend={() => void submit(false)} />
           <ErrorLine error={error} />
           <Button type="submit" className="w-full" disabled={isLoading}>
-            {isLoading ? "در حال ورود..." : "ورود"}
+            {isLoading ? "در حال ورود..." : second.step ? "تأیید و ورود" : "ورود"}
           </Button>
         </form>
       )}
@@ -314,14 +399,19 @@ interface VerifyResult {
   clinic?: { code: string; name: string };
 }
 
-/** Clinic owner: mobile number + SMS code; a new number goes on to name its clinic. */
-function OwnerLogin() {
+/**
+ * Clinic owner: mobile number + SMS code; a new number goes on to name its clinic
+ * (and may set a password, to log in later with number + password without SMS).
+ */
+function OwnerLogin({ signup: signupMode = false }: { signup?: boolean }) {
   const { loginWithToken } = useAuth();
   const [, setLocation] = useLocation();
   const [step, setStep] = useState<"phone" | "code" | "signup">("phone");
   const [phone, setPhone] = useState("");
   const [code, setCode] = useState("");
   const [clinicName, setClinicName] = useState("");
+  const [ownerName, setOwnerName] = useState("");
+  const [newPassword, setNewPassword] = useState("");
   const [signupToken, setSignupToken] = useState("");
   const [resendIn, setResendIn] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -383,7 +473,7 @@ function OwnerLogin() {
     run(async () => {
       const r = await fetchJson<{ token: string; clinic: { code: string } }>("/api/platform/signup", {
         method: "POST",
-        body: JSON.stringify({ signupToken, clinicName: clinicName.trim() }),
+        body: JSON.stringify({ signupToken, clinicName: clinicName.trim(), ownerName: ownerName.trim(), password: newPassword || undefined }),
       });
       finish(r.token, r.clinic);
     });
@@ -407,8 +497,17 @@ function OwnerLogin() {
             autoFocus
           />
         </div>
+        <div className="space-y-2">
+          <Label htmlFor="owner-name">نام و نام خانوادگی <span className="text-xs font-normal text-muted-foreground">(اختیاری)</span></Label>
+          <Input id="owner-name" value={ownerName} onChange={(e) => setOwnerName(e.target.value)} maxLength={80} placeholder="مثلاً سارا احمدی" />
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="new-password">رمز عبور <span className="text-xs font-normal text-muted-foreground">(اختیاری)</span></Label>
+          <PasswordInput id="new-password" value={newPassword} onChange={setNewPassword} required={false} placeholder="دست‌کم ۸ حرف" autoComplete="new-password" />
+          <p className="text-[11px] text-muted-foreground">با رمز، دفعه‌های بعد با شماره و رمز وارد می‌شوید و پیامک لازم نیست. بدون رمز، هر بار کد پیامکی می‌آید.</p>
+        </div>
         <ErrorLine error={error} />
-        <Button type="submit" className="w-full" disabled={busy || clinicName.trim().length < 2}>
+        <Button type="submit" className="w-full" disabled={busy || clinicName.trim().length < 2 || (newPassword.length > 0 && newPassword.length < 8)}>
           {busy ? "در حال ساخت..." : "ساخت حساب مطب"}
         </Button>
       </form>
@@ -460,7 +559,7 @@ function OwnerLogin() {
   return (
     <form onSubmit={(e) => { e.preventDefault(); void requestCode(); }} className="space-y-4">
       <div className="space-y-2">
-        <Label htmlFor="phone">شمارهٔ موبایل مدیر مطب</Label>
+        <Label htmlFor="phone">{signupMode ? "شمارهٔ موبایل شما" : "شمارهٔ موبایل مدیر مطب"}</Label>
         <Input
           id="phone"
           type="tel"
@@ -473,13 +572,130 @@ function OwnerLogin() {
           dir="ltr"
           className="text-left"
         />
-        <p className="text-xs text-muted-foreground">اگر حساب ندارید، با همین شماره ثبت‌نام می‌شوید.</p>
+        <p className="text-xs text-muted-foreground">
+          {signupMode ? "یک کد تأیید پیامک می‌شود. اگر با این شماره حساب دارید، وارد همان می‌شوید." : "اگر حساب ندارید، با همین شماره ثبت‌نام می‌شوید."}
+        </p>
       </div>
       <ErrorLine error={error} />
       <Button type="submit" className="w-full" disabled={busy || toLatinDigits(phone).replace(/\D/g, "").length < 10}>
-        {busy ? "در حال ارسال..." : "دریافت کد ورود"}
+        {busy ? "در حال ارسال..." : signupMode ? "دریافت کد تأیید" : "دریافت کد ورود"}
       </Button>
     </form>
+  );
+}
+
+/** Sign-up with a username and password, no mobile number. */
+function UsernameSignup({ welcome }: { welcome: string }) {
+  const { loginWithToken } = useAuth();
+  const [, setLocation] = useLocation();
+  const [clinicName, setClinicName] = useState("");
+  const [ownerName, setOwnerName] = useState("");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [repeat, setRepeat] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const cleanUsername = toLatinDigits(username).trim().toLowerCase();
+  const usernameOk = /^[a-z][a-z0-9_.]{2,29}$/.test(cleanUsername);
+  const mismatch = repeat.length > 0 && repeat !== password;
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (password !== repeat) return setError("رمز و تکرار آن یکی نیستند");
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await fetchJson<{ token: string; clinic: { code: string; name: string } }>("/api/platform/signup-username", {
+        method: "POST",
+        body: JSON.stringify({ username: cleanUsername, password, clinicName: clinicName.trim(), ownerName: ownerName.trim() }),
+      });
+      localStorage.setItem(CLINIC_CODE_KEY, r.clinic.code);
+      localStorage.setItem(SAVED_CLINIC_KEY, JSON.stringify({ code: r.clinic.code, name: r.clinic.name }));
+      localStorage.setItem(LOGIN_TAB_KEY, "staff");
+      loginWithToken(r.token);
+      setLocation("/account-security");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "خطا در ارتباط با سرور");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={submit} className="space-y-3">
+      <div className="space-y-2">
+        <Label htmlFor="su-clinic">نام مطب</Label>
+        <Input id="su-clinic" value={clinicName} onChange={(e) => setClinicName(e.target.value)} placeholder="مثلاً مطب زیبایی رز" required minLength={2} maxLength={80} autoFocus />
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor="su-name">نام و نام خانوادگی <span className="text-xs font-normal text-muted-foreground">(اختیاری)</span></Label>
+        <Input id="su-name" value={ownerName} onChange={(e) => setOwnerName(e.target.value)} maxLength={80} />
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor="su-username">نام کاربری</Label>
+        <Input id="su-username" value={username} onChange={(e) => setUsername(e.target.value)} dir="ltr" className="text-left" placeholder="rose.clinic" autoComplete="username" autoCapitalize="none" required />
+        <p className={cn("text-[11px]", username && !usernameOk ? "text-destructive" : "text-muted-foreground")}>حروف انگلیسی، عدد، «_» یا «.» — با حرف شروع شود (۳ تا ۳۰ حرف).</p>
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor="su-password">رمز عبور</Label>
+        <PasswordInput id="su-password" value={password} onChange={setPassword} placeholder="دست‌کم ۸ حرف" autoComplete="new-password" />
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor="su-repeat">تکرار رمز عبور</Label>
+        <PasswordInput id="su-repeat" value={repeat} onChange={setRepeat} placeholder="رمز را دوباره بنویسید" autoComplete="new-password" />
+        {mismatch && <p className="text-[11px] text-destructive">با رمز بالا یکی نیست.</p>}
+      </div>
+      <div className="flex gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200" role="note">
+        <Info className="mt-0.5 h-4 w-4 shrink-0" />
+        <span>
+          بدون شمارهٔ موبایل، اگر رمز را فراموش کنید راهی برای بازیابی خودکار نیست. بعد از ورود، از «امنیت حساب» شماره‌تان را اضافه کنید.
+          {welcome && " دورهٔ رایگان هم بعد از تأیید شماره فعال می‌شود."}
+        </span>
+      </div>
+      <ErrorLine error={error} />
+      <Button type="submit" className="w-full" disabled={busy || !usernameOk || password.length < 8 || password !== repeat || clinicName.trim().length < 2}>
+        {busy ? "در حال ساخت..." : "ساخت حساب مطب"}
+      </Button>
+    </form>
+  );
+}
+
+function Signup({ welcome }: { welcome: string }) {
+  const [method, setMethod] = useState<"phone" | "username" | null>(null);
+  if (method === null) {
+    const options = [
+      { key: "phone" as const, icon: Smartphone, title: "با شمارهٔ موبایل", text: "کد تأیید پیامک می‌شود؛ اگر بخواهید رمز هم می‌گذارید." },
+      { key: "username" as const, icon: AtSign, title: "با نام کاربری و رمز", text: "بدون شمارهٔ موبایل؛ شماره را بعداً هم می‌شود اضافه کرد." },
+    ];
+    return (
+      <div className="space-y-2" role="list">
+        <p className="text-sm text-muted-foreground">روش ثبت‌نام را انتخاب کنید:</p>
+        {options.map((o) => (
+          <button
+            key={o.key}
+            type="button"
+            role="listitem"
+            onClick={() => setMethod(o.key)}
+            className="flex w-full items-center gap-3 rounded-2xl border bg-background px-3 py-3 text-right shadow-sm transition hover:border-primary active:scale-[0.99]"
+          >
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/10"><o.icon className="h-5 w-5 text-primary" /></span>
+            <span className="min-w-0">
+              <span className="block text-sm font-bold">{o.title}</span>
+              <span className="block text-xs text-muted-foreground">{o.text}</span>
+            </span>
+          </button>
+        ))}
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-3">
+      <button type="button" onClick={() => setMethod(null)} className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
+        <ArrowRight className="h-3.5 w-3.5" />
+        روش دیگر
+      </button>
+      {method === "phone" ? <OwnerLogin signup /> : <UsernameSignup welcome={welcome} />}
+    </div>
   );
 }
 
@@ -511,9 +727,9 @@ const cardClass = "rounded-3xl border-white/60 bg-card/95 backdrop-blur shadow-[
 
 export default function Login() {
   const info = usePlatformInfo();
-  const [tab, setTab] = useState<"owner" | "staff">(() => {
-    // «شروع رایگان» در صفحهٔ معرفی: ثبت‌نام با پیامک
-    if (new URLSearchParams(window.location.search).has("start")) return "owner";
+  const [tab, setTab] = useState<"owner" | "staff" | "signup">(() => {
+    // «شروع رایگان» در صفحهٔ معرفی: ثبت‌نام
+    if (new URLSearchParams(window.location.search).has("start")) return "signup";
     return localStorage.getItem(LOGIN_TAB_KEY) === "staff" || localStorage.getItem(CLINIC_CODE_KEY) ? "staff" : "owner";
   });
 
@@ -541,14 +757,15 @@ export default function Login() {
   }
 
   const tabs = [
-    { key: "owner" as const, label: "ورود با پیامک", icon: Smartphone },
     { key: "staff" as const, label: "ورود با رمز", icon: Users },
+    { key: "owner" as const, label: "ورود با پیامک", icon: Smartphone },
+    { key: "signup" as const, label: "ثبت‌نام", icon: UserPlus },
   ];
   return (
     <Shell title={info.data.appName ?? ""} subtitle="ورود یا ثبت‌نام مطب">
       <Card className={cardClass}>
         <CardHeader className="pb-3">
-          <div className="grid grid-cols-2 gap-1 rounded-full bg-muted p-1" role="tablist">
+          <div className="grid grid-cols-3 gap-1 rounded-full bg-muted p-1" role="tablist">
             {tabs.map((t) => (
               <button
                 key={t.key}
@@ -557,24 +774,24 @@ export default function Login() {
                 aria-selected={tab === t.key}
                 onClick={() => setTab(t.key)}
                 className={cn(
-                  "flex items-center justify-center gap-1.5 rounded-full py-1.5 text-sm transition",
+                  "flex items-center justify-center gap-1 rounded-full px-1 py-1.5 text-xs transition sm:text-sm",
                   tab === t.key ? "bg-background font-bold shadow" : "text-muted-foreground",
                 )}
               >
-                <t.icon className="h-4 w-4" />
+                <t.icon className="h-4 w-4 shrink-0" />
                 {t.label}
               </button>
             ))}
           </div>
         </CardHeader>
         <CardContent className="space-y-3">
-          {info.data.welcomeText && tab === "owner" && (
+          {info.data.welcomeText && tab !== "staff" && (
             <div className="flex items-center gap-2 rounded-2xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-900" role="note">
               <Gift className="h-4 w-4 shrink-0" />
               <span>{info.data.welcomeText}</span>
             </div>
           )}
-          {tab === "owner" ? <OwnerLogin /> : <ClinicPeopleLogin />}
+          {tab === "owner" ? <OwnerLogin /> : tab === "signup" ? <Signup welcome={info.data.welcomeText ?? ""} /> : <ClinicPeopleLogin />}
         </CardContent>
       </Card>
       <Link href="/" className="mt-4 block text-center text-xs text-muted-foreground underline-offset-4 hover:underline">

@@ -3,6 +3,7 @@ import bcrypt from "bcryptjs";
 import { and, eq, ne } from "drizzle-orm";
 import { db, usersTable, currentTenantId, isMultiTenant } from "@workspace/db";
 import { signToken, requireAuth, requireAdmin } from "../lib/auth";
+import { clearTwoFactor, loginSecondStep } from "../platform/accounts";
 
 const router = Router();
 
@@ -35,6 +36,15 @@ router.post("/auth/login", async (req, res) => {
   if (isMultiTenant() && password === DESKTOP_DEFAULT_PASSWORD) {
     res.status(403).json({ code: "default_password", message: "این کاربر هنوز رمز پیش‌فرض دارد و در نسخهٔ آنلاین با آن نمی‌شود وارد شد؛ مدیر مطب (با کد پیامکی) از بخش کاربران رمز این کاربر را عوض کند" });
     return;
+  }
+  // نسخهٔ آنلاین: ورود دو مرحله‌ای (اگر خود کاربر روشنش کرده): بعد از رمز، کد پیامکی
+  const tenantId = currentTenantId();
+  if (isMultiTenant() && tenantId !== null) {
+    const step = await loginSecondStep(tenantId, user, req.body?.twoFactorCode, req.ip || "unknown");
+    if (!step.ok) {
+      res.status(step.status).json(step.body);
+      return;
+    }
   }
   const permissions = JSON.parse(user.permissions ?? "[]");
   const token = signToken({
@@ -130,6 +140,9 @@ router.put("/users/:id", requireAdmin, async (req, res) => {
     }
     throw err;
   }
+  // رمز تازه‌ای که مدیر برای کس دیگری می‌گذارد (مثلاً گوشی‌اش گم شده): ورود دو مرحله‌ای او خاموش می‌شود
+  const tid = currentTenantId();
+  if (password && isMultiTenant() && tid !== null && req.jwtUser!.sub !== id) await clearTwoFactor(tid, id);
   res.json({ id: user.id, username: user.username, role: user.role, permissions: JSON.parse(user.permissions ?? "[]"), isActive: user.isActive });
 });
 

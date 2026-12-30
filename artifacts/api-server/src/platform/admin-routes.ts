@@ -13,6 +13,7 @@ import { CREDIT_KEYS, PLATFORM_SMS_KEYS, checkPanelCredit, creditStatus, otpRout
 import { OTP_LAST_ERROR_KEY } from "./otp";
 import { createTenant, getTenant, getTenantByOwnerPhone, withClinic, type TenantRow } from "./tenants";
 import { addSmsExtra, applyWelcomeOffer } from "./extras";
+import { clearTwoFactor } from "./accounts";
 import { refreshTenantLogins } from "./logins";
 import { exec, getPlatformSetting, q, q1, setPlatformSetting } from "./store";
 import { normalizePhone, sendWithPanel } from "../lib/sms";
@@ -117,6 +118,7 @@ async function tenantSummary(t: TenantRow) {
     code: t.code,
     name: t.name,
     ownerPhone: t.owner_phone,
+    ownerName: t.owner_name ?? null,
     status: t.status,
     planKey: t.plan_key,
     planExpiresAt: t.plan_expires_at,
@@ -156,14 +158,14 @@ async function setOwnerPassword(t: TenantRow, password: string): Promise<string>
   const hash = await bcrypt.hash(password, 10);
   const username = await withClinic(t.id, async () => {
     let user = t.owner_user_id ? await db.select().from(usersTable).where(eq(usersTable.id, Number(t.owner_user_id))).get() : undefined;
-    if (!user) user = await db.select().from(usersTable).where(eq(usersTable.username, t.owner_phone)).get();
+    if (!user && t.owner_phone) user = await db.select().from(usersTable).where(eq(usersTable.username, t.owner_phone)).get();
     if (user) {
       await db.update(usersTable).set({ password: hash, isActive: true, role: "admin" }).where(eq(usersTable.id, user.id)).run();
       return { id: user.id, username: user.username };
     }
     const [created] = await db
       .insert(usersTable)
-      .values({ username: t.owner_phone, password: hash, role: "admin", permissions: "[]", isActive: true })
+      .values({ username: t.owner_phone ?? `owner${t.id}`, password: hash, role: "admin", permissions: "[]", isActive: true })
       .returning();
     return { id: created.id, username: created.username };
   });
@@ -179,6 +181,8 @@ router.post("/platform-admin/tenants/:id/owner-password", async (req, res) => {
   if (error) return void res.status(400).json({ message: error });
   const username = await setOwnerPassword(t, password);
   await refreshTenantLogins(t.id).catch(() => {});
+  const fresh = await getTenant(t.id);
+  if (fresh?.owner_user_id) await clearTwoFactor(t.id, Number(fresh.owner_user_id));
   const admin = (req as Request & { platformAdmin?: string }).platformAdmin;
   await exec("INSERT INTO subscription_events (tenant_id, plan_key, source, note) VALUES (?, ?, 'admin', ?)", [
     t.id, t.plan_key, `رمز مدیر مطب توسط ${admin} تعیین شد`,
@@ -209,10 +213,13 @@ router.post("/platform-admin/tenants", async (req, res) => {
     tenant.id,
     `ساخته‌شده توسط ${admin}`,
   ]);
-  const ownerUsername = password ? await setOwnerPassword(tenant, password) : tenant.owner_phone;
+  const ownerUsername = password ? await setOwnerPassword(tenant, password) : phone;
   await refreshTenantLogins(tenant.id).catch(() => {});
   // دورهٔ رایگان خوش‌آمد، مگر مدیر سامانه تیکش را برداشته باشد
-  if (req.body?.welcomeOffer !== false) await applyWelcomeOffer(tenant);
+  if (req.body?.welcomeOffer !== false) {
+    await applyWelcomeOffer(tenant);
+    await exec("INSERT OR IGNORE INTO welcome_phones (phone, tenant_id) VALUES (?, ?)", [phone, tenant.id]);
+  }
   res.status(201).json({ ...(await tenantSummary((await getTenant(tenant.id))!)), ownerUsername });
 });
 

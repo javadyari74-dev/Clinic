@@ -112,6 +112,7 @@ export const navItems: NavItem[] = [
   { href: "/users", label: "مدیریت کاربران", icon: UserCog, group: "admin", adminOnly: true },
   { href: "/my-sections", label: "ساخت بخش ویژه", icon: Blocks, group: "admin", adminOnly: true, onlineOnly: true, feature: "section_builder" },
   { href: "/subscription", label: "اشتراک و حساب مطب", icon: Crown, group: "admin", adminOnly: true, onlineOnly: true },
+  { href: "/account-security", label: "امنیت حساب", icon: ShieldCheck, group: "admin", onlineOnly: true },
   { href: "/client-errors", label: "گزارش‌های خطا", icon: Bug, group: "admin", adminOnly: true },
   { href: "/activity-log", label: "تاریخچهٔ تغییرات", icon: History, group: "admin", adminOnly: true },
 ];

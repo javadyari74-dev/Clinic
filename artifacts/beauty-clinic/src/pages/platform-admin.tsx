@@ -17,6 +17,8 @@ import { useToast } from "@/hooks/use-toast";
 import { fetchJson, FEATURE_LABELS } from "@/hooks/use-platform";
 import { formatShamsiDate, toPersianDigits } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { DurationInput } from "@/components/duration-input";
+import { periodLength, pricePerMonth } from "@/lib/plan-period";
 import { AlertTriangle, Building2, ChevronLeft, ChevronRight, Copy, Crown, KeyRound, LayoutGrid, LogOut, Megaphone, MessageSquare, Plus, Search, Settings, ShieldCheck, Trash2, Wallet } from "lucide-react";
 import { MenuTab, SectionsTab } from "./platform-admin-sections";
 import { AnnouncementsTab, BackupsCard, SalesTab } from "./platform-admin-business";
@@ -27,7 +29,9 @@ interface Tenant {
   id: number;
   code: string;
   name: string;
-  ownerPhone: string;
+  /** null: signed up with a username, no mobile number yet */
+  ownerPhone: string | null;
+  ownerName?: string | null;
   status: "active" | "suspended";
   planKey: string | null;
   planExpiresAt: number | null;
@@ -272,7 +276,7 @@ function TenantsTab({ api }: { api: Api }) {
                   {t.status === "suspended" && <Badge variant="destructive" className="mr-1">غیرفعال</Badge>}
                 </td>
                 <td className="p-2 font-mono" dir="ltr">{t.code}</td>
-                <td className="hidden p-2 sm:table-cell" dir="ltr">{t.ownerPhone}</td>
+                <td className="hidden p-2 sm:table-cell" dir="ltr">{t.ownerPhone ?? <span className="text-xs text-muted-foreground" dir="rtl">بدون شماره</span>}</td>
                 <td className="p-2">
                   <Badge variant={t.paid ? "default" : "secondary"} className={cn(t.trial && "bg-emerald-600 hover:bg-emerald-600")}>{t.effectivePlanName}</Badge>
                   {t.paid && t.planExpiresAt && (
@@ -538,7 +542,8 @@ function TenantDialog({ api, id, onClose, onCredentials }: {
           <div className="space-y-3 text-sm">
             <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-muted-foreground">
               <span>کد مطب: <b className="font-mono text-foreground">{t.code}</b></span>
-              <span>موبایل: <b className="text-foreground" dir="ltr">{t.ownerPhone}</b></span>
+              <span>موبایل: {t.ownerPhone ? <b className="text-foreground" dir="ltr">{t.ownerPhone}</b> : <b className="text-amber-700">ثبت نکرده</b>}</span>
+              {t.ownerName && <span>مدیر: <b className="text-foreground">{t.ownerName}</b></span>}
               <span>ثبت‌نام: {formatShamsiDate(t.createdAt)}</span>
               <span>مراجعین: {fa(t.patients)} — نوبت‌ها: {fa(t.appointments)}</span>
               <span>
@@ -557,8 +562,7 @@ function TenantDialog({ api, id, onClose, onCredentials }: {
                     {paidPlans.map((p) => <SelectItem key={p.key} value={p.key}>{p.name}</SelectItem>)}
                   </SelectContent>
                 </Select>
-                <Input value={days} onChange={(e) => setDays(e.target.value.replace(/\D/g, ""))} className="w-20" dir="ltr" aria-label="روز" />
-                <span className="self-center text-xs text-muted-foreground">روز</span>
+                <DurationInput days={Number(days || 0)} onChange={(n) => setDays(n ? String(n) : "")} className="w-36" label="مدت اشتراک" />
               </div>
               <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="یادداشت (مثلاً شمارهٔ پیگیری واریز)" />
               <div className="flex flex-wrap gap-2">
@@ -700,7 +704,7 @@ function PlansTab({ api }: { api: Api }) {
               </CardHeader>
               <CardContent className="space-y-1 text-xs text-muted-foreground">
                 <div className={cn("text-sm font-bold", !p.isFree && p.priceToman <= 0 ? "text-destructive" : "text-foreground")}>
-                  {p.isFree ? "رایگان" : p.priceToman > 0 ? `${fa(p.priceToman)} تومان — ${fa(p.durationDays)} روز` : `قیمت تعیین نشده — ${fa(p.durationDays)} روز`}
+                  {p.isFree ? "رایگان" : p.priceToman > 0 ? `${fa(p.priceToman)} تومان — ${periodLength(p.durationDays)}` : `قیمت تعیین نشده — ${periodLength(p.durationDays)}`}
                 </div>
                 <div>{fa(p.smsMonthlyQuota)} پیامک در ماه — {fa(p.maxUsers)} کاربر</div>
                 <div className="line-clamp-2">{p.features.filter((f) => FEATURE_LABELS[f]).map((f) => FEATURE_LABELS[f]).join("، ")}</div>
@@ -738,7 +742,7 @@ function PriceList({ api, plans }: { api: Api; plans: Plan[] }) {
     const d = draft[p.key];
     const price = Number(d?.price || 0);
     const days = Number(d?.days || 0);
-    if (days < 1) return void toast({ title: "مدت اشتراک را به روز بنویسید", variant: "destructive" });
+    if (days < 1) return void toast({ title: "مدت اشتراک را بنویسید (چند ماه یا چند روز)", variant: "destructive" });
     setBusy(p.key);
     try {
       await api.call(`/plans/${encodeURIComponent(p.key)}`, { method: "PUT", body: JSON.stringify({ ...p, priceToman: price, durationDays: days }) });
@@ -756,7 +760,7 @@ function PriceList({ api, plans }: { api: Api; plans: Plan[] }) {
       <CardHeader className="pb-2">
         <CardTitle className="text-base">قیمت اشتراک‌ها</CardTitle>
         <p className="text-xs text-muted-foreground">
-          قیمت و مدت هر اشتراک را خودتان بنویسید. اشتراکی که قیمت ندارد به مطب‌ها نشان داده نمی‌شود. برای اشتراک ۳ ماهه یا ۶ ماهه، «پلن جدید» بسازید.
+          قیمت و مدت هر اشتراک را خودتان بنویسید؛ مدت را به ماه (هر عددی، مثلاً ۲ یا ۷) یا به روز. اشتراکی که قیمت ندارد به مطب‌ها نشان داده نمی‌شود. برای هر مدت دیگر (مثلاً ۷ ماهه)، «پلن جدید» بسازید و امکاناتش را تیک بزنید.
         </p>
       </CardHeader>
       <CardContent className="space-y-2 text-sm">
@@ -771,8 +775,8 @@ function PriceList({ api, plans }: { api: Api; plans: Plan[] }) {
                 <span className="truncate font-medium">{p.name}</span>
                 {!p.priceToman && <Badge variant="destructive" className="shrink-0">بدون قیمت</Badge>}
               </div>
-              <div className="flex items-end gap-1.5">
-                <label className="min-w-0 flex-[2] space-y-0.5">
+              <div className="flex flex-wrap items-end gap-1.5">
+                <label className="min-w-[8rem] flex-[2] space-y-0.5">
                   <span className="text-[11px] text-muted-foreground">قیمت (تومان)</span>
                   <Input
                     className="h-9"
@@ -784,20 +788,22 @@ function PriceList({ api, plans }: { api: Api; plans: Plan[] }) {
                     aria-label={`قیمت ${p.name}`}
                   />
                 </label>
-                <label className="min-w-0 flex-1 space-y-0.5">
-                  <span className="text-[11px] text-muted-foreground">مدت (روز)</span>
-                  <Input
-                    className="h-9"
-                    value={d.days}
-                    onChange={(e) => setDraft((x) => ({ ...x, [p.key]: { ...d, days: digits(e.target.value) } }))}
-                    dir="ltr"
-                    inputMode="numeric"
-                    aria-label={`مدت ${p.name}`}
+                <label className="min-w-[8.5rem] flex-[1.6] space-y-0.5">
+                  <span className="text-[11px] text-muted-foreground">مدت</span>
+                  <DurationInput
+                    days={Number(d.days || 0)}
+                    onChange={(n) => setDraft((x) => ({ ...x, [p.key]: { ...(x[p.key] ?? d), days: String(n) } }))}
+                    label={`مدت ${p.name}`}
                   />
                 </label>
-                <Button size="sm" className="h-9 shrink-0" disabled={busy === p.key || !changed} onClick={() => save(p)}>ذخیره</Button>
+                <Button size="sm" className="h-9 shrink-0 grow sm:grow-0" disabled={busy === p.key || !changed} onClick={() => save(p)}>ذخیره</Button>
               </div>
-              {price > 0 && <div className="text-[11px] text-muted-foreground">{fa(price)} تومان برای {fa(Number(d.days || 0))} روز</div>}
+              {price > 0 && Number(d.days) > 0 && (
+                <div className="text-[11px] text-muted-foreground">
+                  {fa(price)} تومان برای {periodLength(Number(d.days))}
+                  {pricePerMonth(price, Number(d.days)) !== null && ` (ماهی حدود ${fa(pricePerMonth(price, Number(d.days))!)} تومان)`}
+                </div>
+              )}
             </div>
           );
         })}
@@ -936,7 +942,7 @@ function SmsPacksPanel({ api }: { api: Api }) {
       <CardHeader className="pb-2">
         <CardTitle className="text-base">بسته‌های پیامک</CardTitle>
         <p className="text-xs text-muted-foreground">
-          مطب از صفحهٔ «اشتراک» بسته را می‌خرد؛ بعد از تأیید واریز در «فروش»، پیامک‌ها به حسابش اضافه می‌شود. تاریخ انقضا ندارد و بعد از سهمیهٔ ماهانهٔ اشتراک مصرف می‌شود.
+          مطب از صفحهٔ «اشتراک» بسته را می‌خرد؛ بعد از تأیید واریز در «فروش»، پیامک‌ها به حسابش اضافه می‌شود. تاریخ انقضا ندارد و بعد از سهمیهٔ ماهانهٔ اشتراک مصرف می‌شود. تعداد و قیمت هر بسته را خودتان بنویسید؛ بسته‌ای که قیمت ندارد به مطب‌ها نشان داده نمی‌شود.
         </p>
       </CardHeader>
       <CardContent className="space-y-2 text-sm">
@@ -1022,7 +1028,7 @@ function PlanDialog({ api, plan, features, onClose }: { api: Api; plan: Plan | "
           {field("شناسه (انگلیسی)", <Input value={draft.key} onChange={(e) => set("key", e.target.value.toLowerCase())} disabled={!isNew} dir="ltr" />)}
           {field("نام", <Input value={draft.name} onChange={(e) => set("name", e.target.value)} />)}
           {field("قیمت (تومان)", <Input value={draft.priceToman} onChange={(e) => set("priceToman", num(e.target.value))} dir="ltr" disabled={draft.isFree} />)}
-          {field("مدت (روز)", <Input value={draft.durationDays} onChange={(e) => set("durationDays", num(e.target.value))} dir="ltr" disabled={draft.isFree} />)}
+          {field("مدت", <DurationInput days={draft.durationDays} onChange={(n) => set("durationDays", n)} disabled={draft.isFree} />)}
           {field("پیامک در ماه", <Input value={draft.smsMonthlyQuota} onChange={(e) => set("smsMonthlyQuota", num(e.target.value))} dir="ltr" />)}
           {field("حداکثر کاربر", <Input value={draft.maxUsers} onChange={(e) => set("maxUsers", Math.max(1, num(e.target.value)))} dir="ltr" />)}
           {field("شناسهٔ محصول بازار", <Input value={draft.bazaarSku ?? ""} onChange={(e) => set("bazaarSku", e.target.value || null)} dir="ltr" />)}

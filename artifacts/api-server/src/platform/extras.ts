@@ -124,10 +124,8 @@ export interface SmsPack {
   active: boolean;
 }
 const SMS_PACKS_KEY = "sms_packs";
-const DEFAULT_SMS_PACKS: SmsPack[] = [
-  { key: "p500", name: "بستهٔ ۵۰۰ پیامک", count: 500, priceToman: 150000, active: true },
-  { key: "p1000", name: "بستهٔ ۱۰۰۰ پیامک", count: 1000, priceToman: 280000, active: true },
-];
+/** No ready-made packs: the platform owner decides every pack, its size and its price. */
+const DEFAULT_SMS_PACKS: SmsPack[] = [];
 
 export async function listSmsPacks(): Promise<SmsPack[]> {
   const raw = await getPlatformSetting(SMS_PACKS_KEY);

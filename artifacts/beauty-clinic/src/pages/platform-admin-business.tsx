@@ -17,6 +17,7 @@ import { useToast } from "@/hooks/use-toast";
 import { API_BASE } from "@/hooks/use-platform";
 import { formatShamsiDate, toPersianDigits } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { periodLength } from "@/lib/plan-period";
 import type { AdminApi } from "./platform-admin-sections";
 
 const fa = (n: number | string) => toPersianDigits(typeof n === "number" ? n.toLocaleString("en-US") : n);
@@ -318,7 +319,7 @@ function PaymentsList({ api }: { api: AdminApi }) {
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="none">— فقط ثبت مبلغ —</SelectItem>
-                  {paid.map((p) => <SelectItem key={p.key} value={p.key}>{p.name} ({fa(p.durationDays)} روز)</SelectItem>)}
+                  {paid.map((p) => <SelectItem key={p.key} value={p.key}>{p.name} ({periodLength(p.durationDays)})</SelectItem>)}
                 </SelectContent>
               </Select>
             </div>

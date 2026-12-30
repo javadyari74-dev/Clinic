@@ -17,13 +17,18 @@ interface AuthContextValue {
   user: AuthUser | null;
   token: string | null;
   isLoading: boolean;
-  /** clinicCode: online version only (staff login) */
-  login: (username: string, password: string, clinicCode?: string) => Promise<void>;
+  /**
+   * clinicCode: online version only (staff login). twoFactorCode: the texted code of
+   * two-step login; without it such an account fails with code "two_factor_required".
+   */
+  login: (username: string, password: string, clinicCode?: string, twoFactorCode?: string) => Promise<void>;
   /** Online version: a token from the SMS-code login / sign-up */
   loginWithToken: (token: string) => void;
   logout: () => void;
   hasPermission: (p: Permission) => boolean;
 }
+
+export type LoginError = Error & { code?: string; phoneHint?: string; resendIn?: number };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
@@ -67,18 +72,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [token]);
 
-  const login = useCallback(async (username: string, password: string, clinicCode?: string) => {
+  const login = useCallback(async (username: string, password: string, clinicCode?: string, twoFactorCode?: string) => {
     setIsLoading(true);
     try {
       const res = await fetch(`${import.meta.env.BASE_URL.replace(/\/$/, "")}/api/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(clinicCode ? { username, password, clinicCode } : { username, password }),
+        body: JSON.stringify({ username, password, ...(clinicCode ? { clinicCode } : {}), ...(twoFactorCode ? { twoFactorCode } : {}) }),
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        const err = new Error(data.message || data.error || "نام کاربری یا رمز عبور اشتباه است") as Error & { code?: string };
+        const err = new Error(data.message || data.error || "نام کاربری یا رمز عبور اشتباه است") as LoginError;
         err.code = data.code;
+        err.phoneHint = data.phoneHint;
+        err.resendIn = data.resendIn;
         throw err;
       }
       const { token: newToken } = await res.json();
