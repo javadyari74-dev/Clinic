@@ -12,7 +12,7 @@ import { FEATURES, FEATURE_KEYS, deletePlan, effectivePlan, getPlan, listPlans, 
 import { CREDIT_KEYS, PLATFORM_SMS_KEYS, checkPanelCredit, creditStatus, otpRoute, platformPanel, smsUsedThisMonth } from "./central-sms";
 import { OTP_LAST_ERROR_KEY } from "./otp";
 import { createTenant, getTenant, getTenantByOwnerPhone, withClinic, type TenantRow } from "./tenants";
-import { addSmsExtra, applyWelcomeOffer } from "./extras";
+import { addSmsExtra, applyWelcomeOffer, listSmsPacks } from "./extras";
 import { clearTwoFactor } from "./accounts";
 import { refreshTenantLogins } from "./logins";
 import { exec, getPlatformSetting, q, q1, setPlatformSetting } from "./store";
@@ -370,6 +370,14 @@ router.put("/platform-admin/plans/:key", async (req, res) => {
   if (key === "free") {
     plan.isFree = true;
     plan.forSale = true;
+  }
+  if (plan.bazaarSku) {
+    const sku = plan.bazaarSku;
+    const other = (await listPlans()).find((p) => p.key !== key && p.bazaarSku === sku);
+    const pack = (await listSmsPacks()).find((p) => p.bazaarSku === sku);
+    if (other || pack) {
+      return void res.status(409).json({ message: `شناسهٔ بازار «${sku}» را ${other ? `پلن «${other.name}»` : `بستهٔ پیامک «${pack!.name}»`} دارد؛ هر محصول بازار شناسهٔ جدا می‌خواهد` });
+    }
   }
   await savePlan(plan);
   res.json(await getPlan(key));

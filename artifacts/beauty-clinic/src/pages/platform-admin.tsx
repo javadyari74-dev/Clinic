@@ -708,11 +708,11 @@ function PlansTab({ api }: { api: Api }) {
               <CardHeader className="pb-1">
                 <CardTitle className="flex items-center justify-between text-base">
                   {p.name}
-                  <span className="font-mono text-xs text-muted-foreground">{p.key}</span>
+                  <span className="font-mono text-[11px] font-normal text-muted-foreground" title="کد داخلی پلن (عوض نمی‌شود)">کد: <span dir="ltr">{p.key}</span></span>
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-1 text-xs text-muted-foreground">
-                <div className={cn("text-sm font-bold", !p.isFree && p.priceToman <= 0 ? "text-destructive" : "text-foreground")}>
+                <div className={cn("text-sm font-bold", !p.isFree && p.forSale && p.priceToman <= 0 ? "text-destructive" : "text-foreground")}>
                   {p.isFree ? "رایگان" : p.priceToman > 0 ? `${fa(p.priceToman)} تومان — ${periodLength(p.durationDays)}` : `قیمت تعیین نشده — ${periodLength(p.durationDays)}`}
                 </div>
                 <div>{fa(p.smsMonthlyQuota)} پیامک در ماه — {fa(p.maxUsers)} کاربر</div>
@@ -720,6 +720,9 @@ function PlansTab({ api }: { api: Api }) {
                 <div className="flex flex-wrap gap-1">
                   {!p.active && <Badge variant="secondary">غیرفعال</Badge>}
                   {!p.forSale && !p.isFree && <Badge className="bg-emerald-600 hover:bg-emerald-600">فقط هدیه (قابل خرید نیست)</Badge>}
+                  {!p.isFree && p.forSale && (p.bazaarSku
+                    ? <Badge variant="outline" className="gap-1" data-testid={`bazaar-sku-${p.key}`}>شناسهٔ بازار: <span dir="ltr" className="font-mono">{p.bazaarSku}</span></Badge>
+                    : <Badge variant="outline" className="text-muted-foreground">بدون شناسهٔ بازار (در برنامهٔ بازار دیده نمی‌شود)</Badge>)}
                 </div>
               </CardContent>
             </Card>
@@ -1154,7 +1157,7 @@ function PlanDialog({ api, plan, features, onClose }: { api: Api; plan: Plan | "
           {!draft.isFree && field("مدت", <DurationInput days={draft.durationDays} onChange={(n) => set("durationDays", n)} />)}
           {field("پیامک در ماه", <Input value={draft.smsMonthlyQuota} onChange={(e) => set("smsMonthlyQuota", num(e.target.value))} dir="ltr" />)}
           {field("حداکثر کاربر", <Input value={draft.maxUsers} onChange={(e) => set("maxUsers", Math.max(1, num(e.target.value)))} dir="ltr" />)}
-          {field("شناسهٔ محصول بازار", <Input value={draft.bazaarSku ?? ""} onChange={(e) => set("bazaarSku", e.target.value || null)} dir="ltr" />)}
+          {field("شناسهٔ محصول بازار", <Input value={draft.bazaarSku ?? ""} onChange={(e) => set("bazaarSku", e.target.value || null)} dir="ltr" placeholder="دقیقاً مثل پیشخان بازار" />)}
           {field("شناسهٔ محصول مایکت", <Input value={draft.myketSku ?? ""} onChange={(e) => set("myketSku", e.target.value || null)} dir="ltr" />)}
           {field("ترتیب نمایش", <Input value={draft.sortOrder} onChange={(e) => set("sortOrder", num(e.target.value))} dir="ltr" />)}
         </div>

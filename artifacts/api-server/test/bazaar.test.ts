@@ -134,6 +134,13 @@ describe("buying in the Bazaar app", () => {
   it("gives the plan whose Bazaar product id was bought, once per purchase", async () => {
     const t = await adminToken();
     expect((await api("PUT", "/platform-admin/plans/pro_monthly", { priceToman: 500000, durationDays: 30, bazaarSku: "pro_monthly" }, t)).status).toBe(200);
+    // one Bazaar id per product: another plan cannot take it, and a mixed-case id is kept as typed
+    const dup = await api("PUT", "/platform-admin/plans/pro_6m", { name: "۶ ماهه", priceToman: 900000, durationDays: 180, bazaarSku: "pro_monthly" }, t);
+    expect(dup.status).toBe(409);
+    expect(dup.body.message).toContain("pro_monthly");
+    const six = await api("PUT", "/platform-admin/plans/pro_6m", { name: "۶ ماهه", priceToman: 900000, durationDays: 180, bazaarSku: " Pro6 " }, t);
+    expect(six.status).toBe(200);
+    expect(six.body.bazaarSku).toBe("Pro6");
     const c = await newClinic();
     expect(c.payload).toBe(`clinic-${c.id}`);
 
