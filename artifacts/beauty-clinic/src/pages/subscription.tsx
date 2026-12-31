@@ -252,6 +252,11 @@ export default function Subscription() {
         <Crown className="h-6 w-6 text-primary" />
         <h1 className="text-2xl font-bold">اشتراک و حساب مطب</h1>
       </div>
+      {data.accessClosed && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200" data-testid="access-closed-note">
+          <b>اشتراک مطب فعال نیست.</b> بخش‌های برنامه تا خرید اشتراک بسته‌اند؛ اطلاعات مطب سر جایش محفوظ است. از پایین همین صفحه یک اشتراک انتخاب کنید.
+        </div>
+      )}
 
       <div className="grid gap-4 md:grid-cols-2">
         <Card>

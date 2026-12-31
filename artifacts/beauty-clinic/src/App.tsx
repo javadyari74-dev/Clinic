@@ -14,7 +14,8 @@ import { Layout, navItems, canAccessNavItem } from "@/components/layout";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { AuthProvider, useAuth, type Permission } from "@/hooks/use-auth";
 import { pageLoaders, prefetchCommonRoutes } from "@/lib/page-loaders";
-import { PERMISSION_FEATURE, useFeatureLock, useClinicName, usePlatformInfo } from "@/hooks/use-platform";
+import { PERMISSION_FEATURE, useClinic, useFeatureLock, useClinicName, usePlatformInfo } from "@/hooks/use-platform";
+import { Lock } from "lucide-react";
 import { LockedPreview } from "@/components/locked-feature";
 import { siteRoute } from "@/site/content";
 
@@ -72,6 +73,11 @@ function PageFallback() {
 // token and reload so the user lands on the login page.
 function handleUnauthorized(error: unknown) {
   const status = (error as { status?: number } | null)?.status;
+  // نسخهٔ آنلاین: دسترسی مطب همین الان بسته شد (دورهٔ رایگان/اشتراک تمام شد) → صفحهٔ اشتراک
+  if (status === 402 && (error as { data?: { code?: string } | null }).data?.code === "subscription_expired") {
+    void queryClient.invalidateQueries({ queryKey: ["/api/clinic/me"] });
+    return;
+  }
   if (status !== 401) return;
   if (!localStorage.getItem("clinic_auth_token")) return;
   localStorage.removeItem("clinic_auth_token");
@@ -168,6 +174,30 @@ function useDocumentTitle(location: string, signedIn: boolean) {
   }, [info.data, clinicName, location, signedIn]);
 }
 
+/** Pages that stay open while the clinic's access is closed (no paid plan). */
+const OPEN_WHEN_CLOSED = ["/subscription", "/account-security"];
+
+/**
+ * Online version: the platform owner closes a clinic with no paid plan (its free period over).
+ * The manager is sent to buy a subscription; other users see who to ask.
+ */
+function ClosedGate({ location, children }: { location: string; children: ReactNode }) {
+  const { user } = useAuth();
+  const clinic = useClinic();
+  if (!clinic.data?.accessClosed || OPEN_WHEN_CLOSED.some((p) => location.startsWith(p))) return <>{children}</>;
+  // بدون شماره ثبت‌نام کرده و دورهٔ رایگانش منتظر تأیید شماره است
+  if (user?.role === "admin") return <Redirect to={clinic.data.welcomePending ? "/account-security" : "/subscription"} />;
+  return (
+    <div className="mx-auto mt-16 max-w-sm space-y-3 rounded-2xl border bg-card p-6 text-center" data-testid="access-closed">
+      <Lock className="mx-auto size-8 text-primary" />
+      <h2 className="text-lg font-bold">اشتراک مطب فعال نیست</h2>
+      <p className="text-sm text-muted-foreground">
+        برای ادامهٔ کار، مدیر مطب باید از صفحهٔ «اشتراک» یک اشتراک بخرد. اطلاعات مطب سر جایش محفوظ است.
+      </p>
+    </div>
+  );
+}
+
 function Router() {
   const { user } = useAuth();
   const [location] = useLocation();
@@ -231,6 +261,7 @@ function Router() {
     <Layout>
       <ErrorBoundary resetKey={location}>
         <Suspense fallback={<PageFallback />}>
+          <ClosedGate location={location}>
           <Switch>
             <Route path="/">
               <Protected permission="dashboard">
@@ -391,6 +422,7 @@ function Router() {
             </Route>
             <Route component={NotFound} />
           </Switch>
+          </ClosedGate>
         </Suspense>
       </ErrorBoundary>
     </Layout>

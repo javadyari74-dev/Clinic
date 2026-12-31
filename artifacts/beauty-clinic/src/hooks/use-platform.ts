@@ -42,7 +42,11 @@ export interface PlanSummary {
 export interface ClinicMe {
   multiTenant: boolean;
   appName?: string;
-  clinic?: { id: number; code: string; name: string; ownerPhone: string };
+  clinic?: { id: number; code: string; name: string; ownerPhone: string | null };
+  /** No paid plan and the platform owner closes such clinics: only buying a subscription stays open */
+  accessClosed?: boolean;
+  /** Signed up without a number: the free period starts once one is confirmed */
+  welcomePending?: boolean;
   plan?: {
     key: string;
     name: string;

@@ -12,6 +12,7 @@ import { currentTenantId, db, isMultiTenant, runWithClinicDb, usersTable } from 
 import { eq } from "drizzle-orm";
 import { matchesPattern } from "../lib/path-pattern";
 import { effectivePlan } from "./plans";
+import { getWelcomeOffer } from "./extras";
 import { getPreviewDb, getTenant, previewDbPath } from "./tenants";
 
 type FeatureRule = { pattern: string; methods?: string[]; feature: string | null };
@@ -83,18 +84,35 @@ export const featurePreviewDb: RequestHandler = (_req, res, next) => {
 
 export const LOCKED_MESSAGE = "این امکان در اشتراک فعلی مطب فعال نیست";
 
+export const CLOSED_MESSAGE = "اشتراک مطب فعال نیست؛ برای ادامهٔ کار، اشتراک بخرید";
+
+/** What stays open while a clinic's access is closed: logging in and out, and the error report. */
+const OPEN_WHEN_CLOSED = /^\/(auth\/|client-errors)/;
+
+/** The clinic has no paid plan and the platform owner closes everything until one is bought. */
+export async function accessClosed(tenant: { plan_key: string | null; plan_expires_at: number | null }): Promise<boolean> {
+  if (!(await getWelcomeOffer()).closeWhenUnpaid) return false;
+  return !(await effectivePlan(tenant)).paid;
+}
+
 export const featureGate: RequestHandler = (req, res, next) => {
   if (!isMultiTenant()) return next();
-  const feature = featureFor(req.method, req.path);
-  if (!feature) return next();
   const tenantId = currentTenantId();
   if (tenantId === null) return next();
+  const feature = featureFor(req.method, req.path);
+  const mayClose = !OPEN_WHEN_CLOSED.test(req.path);
+  if (!feature && !mayClose) return next();
   (async () => {
     const tenant = await getTenant(tenantId);
     if (!tenant) {
       res.status(401).json({ message: "مطب پیدا نشد" });
       return;
     }
+    if (mayClose && (await accessClosed(tenant))) {
+      res.status(402).json({ code: "subscription_expired", error: CLOSED_MESSAGE, message: CLOSED_MESSAGE });
+      return;
+    }
+    if (!feature) return next();
     const eff = await effectivePlan(tenant);
     if (!eff.features.has(feature)) {
       if (feature !== "multi_user" && isPreviewRead(req)) {

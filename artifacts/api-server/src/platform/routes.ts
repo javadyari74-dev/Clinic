@@ -11,6 +11,7 @@ import { signToken, verifyToken, requireAuth, requireAdmin } from "../lib/auth";
 import { normalizePhone } from "../lib/sms";
 import { logger } from "../lib/logger";
 import { FEATURES, effectivePlan, isOnSale, listPlans } from "./plans";
+import { accessClosed } from "./features";
 import { findLoginTenant, refreshTenantLogins } from "./logins";
 import { allow, blocked, clear, record } from "./throttle";
 import { accountRouter, giveWelcomeOnce, ownerByPhone, ownerUsernameForPhone, passwordError, usernameError } from "./accounts";
@@ -213,7 +214,15 @@ router.get("/platform/downloads", (_req, res) => {
 /** The sign-up page's line about the free period, only while it is on. */
 async function welcomeText(): Promise<string> {
   const offer = await getWelcomeOffer();
-  return offer.enabled && offer.days > 0 ? offer.text : "";
+  if (!offer.enabled || offer.days < 1) return "";
+  return offer.text || `${lengthText(offer.days)} اول رایگان`;
+}
+
+/** «۲ ماه» when the days are about a whole number of months, else «۱۴ روز». */
+function lengthText(days: number): string {
+  const months = Math.round((days * 12) / 365);
+  const fa = (n: number) => String(n).replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[Number(d)]);
+  return months >= 1 && Math.abs(Math.round((months * 365) / 12) - days) <= 3 ? `${fa(months)} ماه` : `${fa(days)} روز`;
 }
 
 /**
@@ -415,6 +424,10 @@ router.get("/clinic/me", requireAuth, async (_req, res) => {
     multiTenant: true,
     appName: await appName(),
     clinic: { id: tenant.id, code: tenant.code, name: tenant.name, ownerPhone: tenant.owner_phone },
+    /** Everything but buying a subscription is closed (no paid plan, and the owner chose to close) */
+    accessClosed: await accessClosed(tenant),
+    /** Signed up without a number: the free period starts once one is confirmed */
+    welcomePending: Number(tenant.welcome_pending ?? 0) === 1 && (await getWelcomeOffer()).enabled,
     plan: {
       key: eff.plan.key,
       name: eff.plan.name,

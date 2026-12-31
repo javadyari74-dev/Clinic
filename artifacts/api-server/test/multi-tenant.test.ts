@@ -514,6 +514,10 @@ describe("free period for new clinics and SMS packs", () => {
     const saved = await api("PUT", "/platform-admin/welcome-offer", { enabled: true, planKey: "trial", days: 60, text: "۲ ماه اول رایگان" }, t);
     expect(saved.status).toBe(200);
     expect((await api("GET", "/platform/info")).body.welcomeText).toBe("۲ ماه اول رایگان");
+    // no text of the owner's: written from the length he chose
+    await api("PUT", "/platform-admin/welcome-offer", { text: "", days: 14 }, t);
+    expect((await api("GET", "/platform/info")).body.welcomeText).toBe("۱۴ روز اول رایگان");
+    await api("PUT", "/platform-admin/welcome-offer", { text: "۲ ماه اول رایگان", days: 60 }, t);
 
     const c = await makeClinic(t, "09120000071");
     expect(c.summary.planKey).toBe("trial");

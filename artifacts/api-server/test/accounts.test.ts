@@ -321,3 +321,32 @@ describe("changing one's own password", () => {
     expect((await api("POST", "/auth/login", { username: "pass_clinic", password: "new-pass-11" })).status).toBe(200);
   });
 });
+
+describe("closing a clinic without a paid plan", () => {
+  it("closes everything but logging in and buying, until a paid plan; off by default", async () => {
+    const t = (await api("POST", "/platform-admin/login", { username: "owner", password: "very-long-password" })).body.token;
+    const s = await api("POST", "/platform/signup-username", { username: "closed_clinic", password: "closed-pass-1", clinicName: "مطب بسته" });
+    const token = s.body.token;
+    // default: the free plan's basic sections stay open
+    expect((await api("GET", "/patients", undefined, token)).status).toBe(200);
+    expect((await api("GET", "/clinic/me", undefined, token)).body.accessClosed).toBe(false);
+
+    expect((await api("PUT", "/platform-admin/welcome-offer", { closeWhenUnpaid: true }, t)).body.closeWhenUnpaid).toBe(true);
+    const blocked = await api("GET", "/patients", undefined, token);
+    expect(blocked.status).toBe(402);
+    expect(blocked.body.code).toBe("subscription_expired");
+    expect((await api("GET", "/clinic/me", undefined, token)).body.accessClosed).toBe(true);
+    expect((await api("GET", "/auth/me", undefined, token)).status).toBe(200);
+    expect((await api("GET", "/clinic/security", undefined, token)).status).toBe(200);
+    expect((await api("POST", "/auth/login", { username: "closed_clinic", password: "closed-pass-1" })).status).toBe(200);
+
+    // a paid plan opens it again
+    const id = (await store.q1<{ id: number }>("SELECT id FROM tenants WHERE name = 'مطب بسته'"))!.id;
+    const plans = (await api("GET", "/platform-admin/plans", undefined, t)).body.plans as any[];
+    const paid = plans.find((p) => !p.isFree && p.key !== "trial")!;
+    expect((await api("PUT", `/platform-admin/tenants/${id}`, { planKey: paid.key, extendDays: 30 }, t)).status).toBe(200);
+    expect((await api("GET", "/patients", undefined, token)).status).toBe(200);
+    expect((await api("GET", "/clinic/me", undefined, token)).body.accessClosed).toBe(false);
+    await api("PUT", "/platform-admin/welcome-offer", { closeWhenUnpaid: false }, t);
+  });
+});

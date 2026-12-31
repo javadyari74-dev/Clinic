@@ -76,6 +76,11 @@ export interface WelcomeOffer {
   days: number;
   /** Shown on the sign-up page, e.g. «۲ ماه اول رایگان؛ همهٔ امکانات به‌جز پیامک» */
   text: string;
+  /**
+   * A clinic without a paid plan (its free period or subscription over, or never had one):
+   * false = it keeps the free plan's sections; true = everything is closed except buying a subscription.
+   */
+  closeWhenUnpaid: boolean;
 }
 const WELCOME_KEY = "welcome_offer";
 
@@ -86,6 +91,7 @@ export async function getWelcomeOffer(): Promise<WelcomeOffer> {
     planKey: str(raw.planKey, 40),
     days: Math.max(0, Math.min(3650, Math.round(Number(raw.days) || 0))),
     text: str(raw.text, 200),
+    closeWhenUnpaid: Boolean(raw.closeWhenUnpaid),
   };
 }
 
@@ -96,6 +102,7 @@ export async function saveWelcomeOffer(input: Partial<WelcomeOffer>): Promise<We
     planKey: input.planKey === undefined ? current.planKey : str(input.planKey, 40),
     days: input.days === undefined ? current.days : Math.max(0, Math.min(3650, Math.round(Number(input.days) || 0))),
     text: input.text === undefined ? current.text : str(input.text, 200),
+    closeWhenUnpaid: input.closeWhenUnpaid === undefined ? current.closeWhenUnpaid : Boolean(input.closeWhenUnpaid),
   };
   if (next.enabled) {
     const plan = await getPlan(next.planKey);

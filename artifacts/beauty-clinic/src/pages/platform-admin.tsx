@@ -548,7 +548,7 @@ function TenantDialog({ api, id, onClose, onCredentials }: {
               <span>مراجعین: {fa(t.patients)} — نوبت‌ها: {fa(t.appointments)}</span>
               <span>
                 اشتراک: <b className="text-foreground">{t.effectivePlanName}</b>
-                {t.paid && t.planExpiresAt ? ` تا ${formatShamsiDate(t.planExpiresAt)}` : ""}
+                {t.paid && t.planExpiresAt ? ` تا ${formatShamsiDate(t.planExpiresAt)}` : t.paid ? " (بدون تاریخ پایان)" : ""}
               </span>
               <span>پیامک این ماه: {fa(t.smsUsedThisMonth)} — خریداری‌شده: <b className="text-foreground">{fa(t.smsExtra)}</b></span>
             </div>
@@ -572,6 +572,15 @@ function TenantDialog({ api, id, onClose, onCredentials }: {
                   onClick={() => save({ planKey, extendDays: Number(days), note }, "اشتراک ثبت شد")}
                 >
                   ثبت اشتراک
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={!planKey || busy}
+                  title="مثلاً برای مطب خودتان"
+                  onClick={() => save({ planKey, expiresAt: null, note: note || "بدون تاریخ پایان" }, "اشتراک بدون پایان ثبت شد")}
+                >
+                  بدون تاریخ پایان
                 </Button>
                 {t.planKey && (
                   <Button size="sm" variant="outline" disabled={busy} onClick={() => save({ planKey: null, note: "لغو اشتراک" }, "اشتراک لغو شد")}>
@@ -681,7 +690,7 @@ function PlansTab({ api }: { api: Api }) {
           </button>
         ))}
       </div>
-      {section === "welcome" && <WelcomeOfferPanel api={api} plans={plans.data.plans} />}
+      {section === "welcome" && <WelcomeOfferPanel api={api} plans={plans.data.plans} features={plans.data.features} />}
       {section === "sms" && <SmsPacksPanel api={api} />}
       {section === "plans" && (<>
       <div className="flex items-center justify-between gap-2">
@@ -812,28 +821,52 @@ function PriceList({ api, plans }: { api: Api; plans: Plan[] }) {
   );
 }
 
-interface WelcomeOffer { enabled: boolean; planKey: string; days: number; text: string }
+interface WelcomeOffer { enabled: boolean; planKey: string; days: number; text: string; closeWhenUnpaid: boolean }
 
-/** دورهٔ رایگان مطب‌های تازه: چند روز روی کدام پلن، و متنی که در صفحهٔ ثبت‌نام دیده می‌شود */
-function WelcomeOfferPanel({ api, plans }: { api: Api; plans: Plan[] }) {
+/**
+ * دورهٔ رایگان مطب‌های تازه، همه در دست مدیر سامانه: روشن یا خاموش، چند روز/ماه، کدام بخش‌ها،
+ * چند پیامک و چند کاربر؛ و اینکه بعد از تمام شدنش مطب روی پلن رایگان بماند یا کلاً بسته شود.
+ */
+function WelcomeOfferPanel({ api, plans, features }: { api: Api; plans: Plan[]; features: FeatureDef[] }) {
   const { toast } = useToast();
   const qc = useQueryClient();
   const offer = useQuery({ queryKey: ["pa", "welcome-offer"], queryFn: () => api.call<WelcomeOffer>("/welcome-offer") });
   const [draft, setDraft] = useState<WelcomeOffer | null>(null);
+  const [planDraft, setPlanDraft] = useState<Plan | null>(null);
   const [busy, setBusy] = useState(false);
-  useEffect(() => { if (offer.data) setDraft(offer.data); }, [offer.data]);
+  const giftable = plans.filter((p) => !p.isFree);
+  useEffect(() => {
+    if (!offer.data) return;
+    const fallback = giftable.find((p) => p.forSale === false)?.key ?? "";
+    setDraft({ ...offer.data, planKey: offer.data.planKey || fallback });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [offer.data]);
+  const chosenKey = draft?.planKey;
+  useEffect(() => {
+    setPlanDraft(plans.find((p) => p.key === chosenKey) ?? null);
+  }, [chosenKey, plans]);
   if (!draft) return <Spinner className="mx-auto mt-12 size-6" />;
-  const giftable = plans.filter((p) => !p.isFree && p.active);
-  const chosen = plans.find((p) => p.key === draft.planKey);
   const set = <K extends keyof WelcomeOffer>(k: K, v: WelcomeOffer[K]) => setDraft((d) => (d ? { ...d, [k]: v } : d));
-  const months = draft.days % 30 === 0 && draft.days > 0 ? `${fa(draft.days / 30)} ماه` : `${fa(draft.days)} روز`;
+  const setPlan = <K extends keyof Plan>(k: K, v: Plan[K]) => setPlanDraft((d) => (d ? { ...d, [k]: v } : d));
+  const freePlan = plans.find((p) => p.isFree);
+  const lockable = features.filter((f) => !f.core);
+  const length = draft.days > 0 ? periodLength(draft.days) : "";
+  const num = (v: string) => Number(v.replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/\D/g, "") || 0);
 
-  async function save(next = draft) {
+  async function save() {
+    if (!draft) return;
     setBusy(true);
     try {
-      const r = await api.call<WelcomeOffer>("/welcome-offer", { method: "PUT", body: JSON.stringify(next) });
+      if (planDraft) {
+        await api.call(`/plans/${encodeURIComponent(planDraft.key)}`, {
+          method: "PUT",
+          body: JSON.stringify({ features: planDraft.features, smsMonthlyQuota: planDraft.smsMonthlyQuota, maxUsers: planDraft.maxUsers, active: true }),
+        });
+      }
+      const r = await api.call<WelcomeOffer>("/welcome-offer", { method: "PUT", body: JSON.stringify(draft) });
       qc.setQueryData(["pa", "welcome-offer"], r);
-      toast({ title: r.enabled ? "دورهٔ رایگان روشن است" : "دورهٔ رایگان خاموش شد" });
+      await qc.invalidateQueries({ queryKey: ["pa", "plans"] });
+      toast({ title: r.enabled ? "دورهٔ رایگان ذخیره شد و روشن است" : "ذخیره شد؛ دورهٔ رایگان خاموش است" });
     } catch (err) {
       toast({ title: "ذخیره نشد", description: err instanceof Error ? err.message : undefined, variant: "destructive" });
     } finally {
@@ -841,7 +874,7 @@ function WelcomeOfferPanel({ api, plans }: { api: Api; plans: Plan[] }) {
     }
   }
   async function grantFree() {
-    if (!window.confirm(`همهٔ مطب‌هایی که الان روی پلن رایگان‌اند ${months} «${chosen?.name ?? ""}» بگیرند؟`)) return;
+    if (!window.confirm(`همهٔ مطب‌هایی که الان اشتراک ندارند ${length} دورهٔ رایگان بگیرند؟`)) return;
     setBusy(true);
     try {
       const r = await api.call<{ granted: number }>("/welcome-offer/grant-free", { method: "POST" });
@@ -854,59 +887,138 @@ function WelcomeOfferPanel({ api, plans }: { api: Api; plans: Plan[] }) {
     }
   }
 
+  const step = (n: number, title: string) => (
+    <p className="flex items-center gap-1.5 text-sm font-semibold">
+      <span className="flex size-5 items-center justify-center rounded-full bg-primary/10 text-[11px] text-primary">{fa(n)}</span>
+      {title}
+    </p>
+  );
+
   return (
-    <Card className={cn(draft.enabled && "border-emerald-400")}>
-      <CardHeader className="pb-2">
-        <CardTitle className="flex items-center justify-between gap-2 text-base">
-          دورهٔ رایگان برای مطب‌های تازه
-          <Switch checked={draft.enabled} onCheckedChange={(v) => set("enabled", v)} aria-label="روشن/خاموش" />
-        </CardTitle>
-        <p className="text-xs text-muted-foreground">
-          هر مطبی که ثبت‌نام کند (یا شما بسازید) این مدت روی پلن انتخابی است؛ بعد خودکار به پلن رایگان برمی‌گردد و برای ادامه باید اشتراک بخرد. اطلاعاتش حفظ می‌شود.
-        </p>
-      </CardHeader>
-      <CardContent className="space-y-3 text-sm">
-        <div className="grid grid-cols-2 gap-2">
-          <div className="min-w-0 space-y-1">
-            <Label className="text-xs">پلن دورهٔ رایگان</Label>
-            <Select value={draft.planKey} onValueChange={(v) => set("planKey", v)}>
-              <SelectTrigger><SelectValue placeholder="انتخاب پلن" /></SelectTrigger>
-              <SelectContent>
-                {giftable.map((p) => <SelectItem key={p.key} value={p.key}>{p.name}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="min-w-0 space-y-1">
-            <Label className="text-xs">مدت (روز)</Label>
-            <Input value={draft.days || ""} onChange={(e) => set("days", Number(e.target.value.replace(/\D/g, "") || 0))} dir="ltr" inputMode="numeric" />
-          </div>
-        </div>
-        <div className="flex flex-wrap gap-1.5">
-          {[30, 60, 90].map((d) => (
-            <Button key={d} type="button" size="sm" variant={draft.days === d ? "default" : "outline"} className="h-7" onClick={() => set("days", d)}>
-              {fa(d / 30)} ماه
-            </Button>
-          ))}
-        </div>
-        {chosen && (
-          <p className="rounded-lg bg-muted/60 p-2 text-xs text-muted-foreground">
-            «{chosen.name}»: {fa(chosen.features.filter((f) => FEATURE_LABELS[f]).length)} بخش باز —{" "}
-            {chosen.smsMonthlyQuota > 0 ? `${fa(chosen.smsMonthlyQuota)} پیامک در ماه` : "بدون پیامک (پیامک را با بستهٔ پیامک جدا می‌خرند)"}.
-            امکانات و پیامکِ این پلن را در «پلن‌ها» تغییر دهید.
+    <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pb-2">
+      <Card className={cn(draft.enabled && "border-emerald-400")}>
+        <CardHeader className="pb-2">
+          <CardTitle className="flex items-center justify-between gap-2 text-base">
+            دورهٔ رایگان برای مطب‌های تازه
+            <Switch checked={draft.enabled} onCheckedChange={(v) => set("enabled", v)} aria-label="روشن/خاموش" data-testid="welcome-enabled" />
+          </CardTitle>
+          <p className="text-xs text-muted-foreground">
+            {draft.enabled
+              ? "روشن: هر مطبی که ثبت‌نام کند (یا شما بسازید) مدتی که خودتان می‌نویسید با بخش‌ها و پیامکی که خودتان تیک می‌زنید رایگان کار می‌کند."
+              : "خاموش: مطب تازه هیچ دورهٔ رایگانی نمی‌گیرد و از همان اول روی پلن «رایگان» است (یا بسته است، طبق بند ۴)."}
+            {" "}مطبی که بدون شماره ثبت‌نام کند، دورهٔ رایگان را بعد از تأیید شماره می‌گیرد و هر شماره فقط یک بار.
           </p>
-        )}
-        <div className="space-y-1">
-          <Label className="text-xs">متن صفحهٔ ثبت‌نام</Label>
-          <Input value={draft.text} onChange={(e) => set("text", e.target.value)} maxLength={200} placeholder={`${months} اول رایگان؛ همهٔ امکانات به‌جز پیامک`} />
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button disabled={busy} onClick={() => save()}>ذخیره</Button>
-          <Button variant="outline" disabled={busy || !offer.data?.enabled} onClick={grantFree} title="اول ذخیره کنید">
-            دادن به مطب‌های رایگانِ فعلی
-          </Button>
-        </div>
-      </CardContent>
-    </Card>
+        </CardHeader>
+        <CardContent className={cn("space-y-4 text-sm", !draft.enabled && "opacity-60")}>
+          <div className="space-y-1.5">
+            {step(1, "چه مدت رایگان باشد؟")}
+            <DurationInput days={draft.days} onChange={(n) => set("days", n)} className="w-44" label="مدت دورهٔ رایگان" />
+          </div>
+
+          <div className="space-y-1.5">
+            {step(2, "در این مدت چه چیزهایی داشته باشد؟")}
+            {giftable.length > 1 && (
+              <div className="flex items-center gap-2 text-xs">
+                <span className="shrink-0 text-muted-foreground">پلن دورهٔ رایگان:</span>
+                <Select value={draft.planKey} onValueChange={(v) => set("planKey", v)}>
+                  <SelectTrigger className="h-8 w-48"><SelectValue placeholder="انتخاب پلن" /></SelectTrigger>
+                  <SelectContent>
+                    {giftable.map((p) => (
+                      <SelectItem key={p.key} value={p.key}>{p.name}{p.forSale === false ? " (مخصوص هدیه)" : ""}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+            {planDraft && planDraft.forSale !== false && (
+              <p className="rounded-lg bg-amber-50 p-2 text-xs text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+                «{planDraft.name}» پلنی است که مطب‌ها می‌خرند؛ تغییر تیک‌ها و پیامک اینجا روی همان پلن فروشی هم اثر دارد.
+              </p>
+            )}
+            {planDraft ? (
+              <>
+                <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                  {lockable.map((f) => (
+                    <label key={f.key} className="flex min-w-0 items-center gap-1.5 text-xs sm:text-sm">
+                      <Checkbox
+                        checked={planDraft.features.includes(f.key)}
+                        onCheckedChange={(v) =>
+                          setPlan("features", v ? [...planDraft.features, f.key] : planDraft.features.filter((x) => x !== f.key))
+                        }
+                      />
+                      {FEATURE_LABELS[f.key] ?? f.label}
+                    </label>
+                  ))}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <label className="space-y-0.5">
+                    <span className="block text-xs text-muted-foreground">پیامک در ماه</span>
+                    <Input className="h-9 w-32" value={planDraft.smsMonthlyQuota} onChange={(e) => setPlan("smsMonthlyQuota", num(e.target.value))} dir="ltr" inputMode="numeric" data-testid="welcome-sms" />
+                  </label>
+                  <label className="space-y-0.5">
+                    <span className="block text-xs text-muted-foreground">حداکثر کاربر</span>
+                    <Input className="h-9 w-32" value={planDraft.maxUsers} onChange={(e) => setPlan("maxUsers", Math.max(1, num(e.target.value)))} dir="ltr" inputMode="numeric" />
+                  </label>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  داشبورد، مراجعین، نوبت‌ها، صندوق، خدمات و کارمندان همیشه باز است. پیامک صفر یعنی در دورهٔ رایگان پیامکی ندارد (مگر بستهٔ پیامک بخرد).
+                </p>
+              </>
+            ) : (
+              <p className="text-xs text-destructive">اول در «پلن‌ها» یک پلن بسازید (مثلاً «دورهٔ رایگان» با «قابل خرید» خاموش).</p>
+            )}
+          </div>
+
+          <div className="space-y-1.5">
+            {step(3, "متنی که در صفحهٔ ثبت‌نام دیده می‌شود")}
+            <Input value={draft.text} onChange={(e) => set("text", e.target.value)} maxLength={200} placeholder={length ? `${length} اول رایگان` : "مثلاً: ۱۴ روز اول رایگان"} />
+            <p className="text-xs text-muted-foreground">خالی بگذارید تا خودکار «{length || "…"} اول رایگان» نوشته شود.</p>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-base">{step(4, "بعد از تمام شدن دورهٔ رایگان (یا اشتراک) چه شود؟")}</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-2 text-sm">
+          {[
+            {
+              v: true,
+              title: "همه‌چیز بسته شود تا اشتراک بخرد",
+              desc: "مطب فقط می‌تواند وارد شود و از صفحهٔ «اشتراک» پلن پولی بخرد. اطلاعاتش پاک نمی‌شود. مطب‌هایی که همین الان اشتراک ندارند هم بسته می‌شوند؛ به مطب خودتان از «مطب‌ها» اشتراک بی‌پایان بدهید.",
+            },
+            {
+              v: false,
+              title: `روی پلن «${freePlan?.name ?? "رایگان"}» بماند`,
+              desc: `فقط بخش‌هایی که در پلن «${freePlan?.name ?? "رایگان"}» تیک زده‌اید باز می‌ماند (از «پلن‌ها» عوضش کنید).`,
+            },
+          ].map((o) => (
+            <button
+              key={String(o.v)}
+              type="button"
+              onClick={() => set("closeWhenUnpaid", o.v)}
+              className={cn("flex w-full items-start gap-2 rounded-xl border p-3 text-right", draft.closeWhenUnpaid === o.v && "border-primary bg-primary/5")}
+              data-testid={o.v ? "after-close" : "after-free"}
+            >
+              <span className={cn("mt-0.5 size-4 shrink-0 rounded-full border-2", draft.closeWhenUnpaid === o.v && "border-[5px] border-primary")} />
+              <span>
+                <span className="block font-medium">{o.title}</span>
+                <span className="block text-xs text-muted-foreground">{o.desc}</span>
+              </span>
+            </button>
+          ))}
+          <p className="text-xs text-muted-foreground">این برای هر مطبی است که اشتراک پولی‌اش هم تمام شده باشد.</p>
+        </CardContent>
+      </Card>
+
+      <div className="flex flex-wrap gap-2">
+        <Button disabled={busy} onClick={() => void save()} data-testid="welcome-save">ذخیره</Button>
+        <Button variant="outline" disabled={busy || !offer.data?.enabled} onClick={grantFree} title="اول ذخیره کنید">
+          دادن دورهٔ رایگان به مطب‌های بدون اشتراکِ فعلی
+        </Button>
+      </div>
+    </div>
   );
 }
 
@@ -1024,11 +1136,18 @@ function PlanDialog({ api, plan, features, onClose }: { api: Api; plan: Plan | "
         <DialogHeader>
           <DialogTitle>{isNew ? "پلن جدید" : `ویرایش پلن «${draft.name}»`}</DialogTitle>
         </DialogHeader>
+        {draft.key === "free" && (
+          <p className="rounded-lg bg-muted/60 p-2 text-xs text-muted-foreground" data-testid="free-plan-note">
+            این پلن مال مطب‌هایی است که اشتراک پولی ندارند (اشتراکشان تمام شده یا دورهٔ رایگانشان). قیمت و مدت ندارد؛
+            فقط تیک بزنید چه بخش‌هایی برایشان باز بماند. مدت و امکانات <b>دورهٔ رایگانِ مطب‌های تازه</b> را در تب «دورهٔ رایگان» تعیین کنید؛
+            اگر آنجا «همه‌چیز بسته شود» را بزنید، این پلن عملاً استفاده نمی‌شود.
+          </p>
+        )}
         <div className="grid grid-cols-3 gap-2 text-sm [&_input]:h-8 sm:[&_input]:h-9">
-          {field("شناسه (انگلیسی)", <Input value={draft.key} onChange={(e) => set("key", e.target.value.toLowerCase())} disabled={!isNew} dir="ltr" />)}
+          {isNew && field("شناسه (انگلیسی)", <Input value={draft.key} onChange={(e) => set("key", e.target.value.toLowerCase())} dir="ltr" placeholder="pro_7m" />)}
           {field("نام", <Input value={draft.name} onChange={(e) => set("name", e.target.value)} />)}
-          {field("قیمت (تومان)", <Input value={draft.priceToman} onChange={(e) => set("priceToman", num(e.target.value))} dir="ltr" disabled={draft.isFree} />)}
-          {field("مدت", <DurationInput days={draft.durationDays} onChange={(n) => set("durationDays", n)} disabled={draft.isFree} />)}
+          {!draft.isFree && field("قیمت (تومان)", <Input value={draft.priceToman} onChange={(e) => set("priceToman", num(e.target.value))} dir="ltr" />)}
+          {!draft.isFree && field("مدت", <DurationInput days={draft.durationDays} onChange={(n) => set("durationDays", n)} />)}
           {field("پیامک در ماه", <Input value={draft.smsMonthlyQuota} onChange={(e) => set("smsMonthlyQuota", num(e.target.value))} dir="ltr" />)}
           {field("حداکثر کاربر", <Input value={draft.maxUsers} onChange={(e) => set("maxUsers", Math.max(1, num(e.target.value)))} dir="ltr" />)}
           {field("شناسهٔ محصول بازار", <Input value={draft.bazaarSku ?? ""} onChange={(e) => set("bazaarSku", e.target.value || null)} dir="ltr" />)}
