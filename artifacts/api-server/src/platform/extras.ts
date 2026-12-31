@@ -129,6 +129,8 @@ export interface SmsPack {
   count: number;
   priceToman: number;
   active: boolean;
+  /** The product id in Cafe Bazaar's panel, for buying it in the Bazaar app */
+  bazaarSku?: string;
 }
 const SMS_PACKS_KEY = "sms_packs";
 /** No ready-made packs: the platform owner decides every pack, its size and its price. */
@@ -145,6 +147,7 @@ export async function listSmsPacks(): Promise<SmsPack[]> {
       count: Math.max(0, Math.round(Number(o.count) || 0)),
       priceToman: Math.max(0, Math.round(Number(o.priceToman) || 0)),
       active: o.active !== false,
+      bazaarSku: str(o.bazaarSku, 60) || undefined,
     };
   }).filter((p) => p.key && p.count > 0);
 }
@@ -166,6 +169,7 @@ export async function saveSmsPacks(input: unknown): Promise<SmsPack[] | string> 
       count,
       priceToman: Math.max(0, Math.round(Number(String(o.priceToman ?? "").replace(/[,٬]/g, "")) || 0)),
       active: o.active !== false,
+      bazaarSku: str(o.bazaarSku, 60).replace(/\s+/g, "") || undefined,
     });
   }
   await setPlatformSetting(SMS_PACKS_KEY, JSON.stringify(packs));

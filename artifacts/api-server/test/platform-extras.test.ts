@@ -56,6 +56,7 @@ beforeAll(async () => {
   await (await import("../src/platform/logins")).ensureLoginsSchema();
   await (await import("../src/platform/sections")).ensureSectionsSchema();
   await (await import("../src/platform/extras")).ensureExtrasSchema();
+  await (await import("../src/platform/bazaar")).ensureBazaarSchema();
   await plans.seedDefaultPlans();
   await admin.ensurePlatformAdmin();
   tenants.setMigrationsFolder(MIGRATIONS_DIR);

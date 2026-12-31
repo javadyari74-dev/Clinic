@@ -14,6 +14,7 @@ import { FEATURES, effectivePlan, isOnSale, listPlans } from "./plans";
 import { accessClosed } from "./features";
 import { findLoginTenant, refreshTenantLogins } from "./logins";
 import { allow, blocked, clear, record } from "./throttle";
+import { bazaarPayload, bazaarRouter } from "./bazaar";
 import { accountRouter, giveWelcomeOnce, ownerByPhone, ownerUsernameForPhone, passwordError, usernameError } from "./accounts";
 import { smsUsedThisMonth } from "./central-sms";
 import { requestOtp, verifyOtp } from "./otp";
@@ -408,6 +409,7 @@ router.post("/platform/signup-username", async (req, res) => {
 });
 
 router.use(accountRouter);
+router.use(bazaarRouter);
 
 // The clinic's plan, for the app's menu locks and the upgrade screen.
 router.get("/clinic/me", requireAuth, async (_req, res) => {
@@ -441,7 +443,9 @@ router.get("/clinic/me", requireAuth, async (_req, res) => {
       /** A plan only the owner gives (the free period): the app shows days left instead of «renew» */
       forSale: eff.plan.forSale,
     },
-    smsPacks: (await listSmsPacks()).filter((p) => p.active && p.priceToman > 0).map((p) => ({ key: p.key, name: p.name, count: p.count, priceToman: p.priceToman })),
+    smsPacks: (await listSmsPacks()).filter((p) => p.active && p.priceToman > 0).map((p) => ({ key: p.key, name: p.name, count: p.count, priceToman: p.priceToman, bazaarSku: p.bazaarSku ?? null })),
+    /** Payload of a purchase in the Bazaar app (ties it to this clinic) */
+    bazaarPayload: bazaarPayload(tenant.id),
     features: FEATURES,
     supportPhone: (await getPlatformSetting("support_phone")) ?? "",
     paymentInfo: (await getPlatformSetting("payment_info")) ?? "",

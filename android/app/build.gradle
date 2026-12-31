@@ -16,6 +16,14 @@ if (keystorePropsFile.exists()) {
 //   gradle assembleOnlineRelease -PonlineServerUrl=https://app.example.ir
 def onlineServerUrl = (findProperty("onlineServerUrl") ?: "https://cosmeticdoctors.ir").toString().replaceAll('/+$', "")
 def onlineApplicationId = (findProperty("onlineApplicationId") ?: "ir.cosmeticdoctors.app").toString()
+// Which store the online app is for: "bazaar" buys subscriptions with Cafe Bazaar's in-app
+// payment (its rules allow no other payment inside the app); "site" (the APK on the website)
+// keeps the card-to-card purchase of the web page.
+//   gradle assembleOnlineRelease -PonlineStore=bazaar
+def onlineStore = (findProperty("onlineStore") ?: "site").toString()
+if (!(onlineStore in ["site", "bazaar"])) {
+    throw new GradleException("onlineStore must be site or bazaar (got: ${onlineStore})")
+}
 if (!onlineServerUrl.startsWith("https://")) {
     throw new GradleException("onlineServerUrl must start with https:// (got: ${onlineServerUrl})")
 }
@@ -46,6 +54,7 @@ android {
 
     buildFeatures {
         buildConfig true
+        aidl true // Cafe Bazaar's billing service (src/main/aidl)
     }
 
     // standalone: the whole clinic server and database inside the phone (no internet needed).
@@ -56,12 +65,17 @@ android {
             dimension "mode"
             buildConfigField "boolean", "ONLINE", "false"
             buildConfigField "String", "SERVER_URL", "\"\""
+            buildConfigField "boolean", "BAZAAR", "false"
         }
         online {
             dimension "mode"
             applicationId onlineApplicationId
             buildConfigField "boolean", "ONLINE", "true"
             buildConfigField "String", "SERVER_URL", "\"${onlineServerUrl}\""
+            buildConfigField "boolean", "BAZAAR", onlineStore == "bazaar" ? "true" : "false"
+            // Each release for the stores needs a higher versionCode than the one before.
+            versionCode 2
+            versionName "1.1.0"
             externalNativeBuild {
                 cmake {
                     arguments "-DANDROID_STL=c++_shared", "-DCLINIC_ONLINE=ON"

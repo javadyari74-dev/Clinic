@@ -58,6 +58,8 @@ public class MainActivity extends Activity {
     private LinearLayout splash;
     private TextView status;
     private ValueCallback<Uri[]> fileCallback;
+    /** Cafe Bazaar's in-app payment, in the Bazaar build only. */
+    private BazaarBilling bazaar;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -270,6 +272,11 @@ public class MainActivity extends Activity {
         s.setUserAgentString(s.getUserAgentString() + " DoctorYariClinicAndroid/1");
         webView.setBackgroundColor(SPLASH_BG);
         webView.addJavascriptInterface(new Bridge(), "AndroidBridge");
+        if (BuildConfig.ONLINE && BuildConfig.BAZAAR) {
+            bazaar = new BazaarBilling(this, (id, result) -> main.post(() -> webView.evaluateJavascript(
+                    "window.__clinicBazaar&&window.__clinicBazaar(" + org.json.JSONObject.quote(id) + "," + result + ")", null)));
+            webView.addJavascriptInterface(new BazaarBridge(), "ClinicBazaar");
+        }
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
@@ -367,6 +374,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == BazaarBilling.REQUEST_PURCHASE && bazaar != null) {
+            bazaar.onPurchaseResult(resultCode, data);
+            return;
+        }
         if (requestCode == REQUEST_FILE) {
             if (fileCallback != null) {
                 fileCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data));
@@ -402,6 +413,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (bazaar != null) bazaar.release();
         if (webView != null) {
             webView.removeJavascriptInterface("AndroidBridge");
             webView.destroy();
@@ -415,6 +427,32 @@ public class MainActivity extends Activity {
 
     private void toast(String msg) {
         main.post(() -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show());
+    }
+
+    /**
+     * The subscription page in the Bazaar build: buy with Bazaar's in-app payment.
+     * Results come back through window.__clinicBazaar(callbackId, result).
+     */
+    private final class BazaarBridge {
+        @JavascriptInterface
+        public boolean available() {
+            return bazaar != null && bazaar.available();
+        }
+
+        @JavascriptInterface
+        public void purchase(String sku, String payload, String callbackId) {
+            bazaar.purchase(sku, payload, callbackId);
+        }
+
+        @JavascriptInterface
+        public void owned(String callbackId) {
+            bazaar.owned(callbackId);
+        }
+
+        @JavascriptInterface
+        public void consume(String purchaseToken, String callbackId) {
+            bazaar.consume(purchaseToken, callbackId);
+        }
     }
 
     /** Called from the page (android-bridge.js). */

@@ -353,7 +353,7 @@ function planFromBody(key: string, b: Record<string, unknown>, existing?: Plan):
     priceToman: int(b.priceToman, existing?.priceToman ?? 0),
     durationDays: int(b.durationDays, existing?.durationDays ?? 0),
     isFree: b.isFree === undefined ? existing?.isFree ?? false : Boolean(b.isFree),
-    bazaarSku: b.bazaarSku === undefined ? existing?.bazaarSku ?? null : String(b.bazaarSku || "") || null,
+    bazaarSku: b.bazaarSku === undefined ? existing?.bazaarSku ?? null : String(b.bazaarSku || "").trim() || null,
     myketSku: b.myketSku === undefined ? existing?.myketSku ?? null : String(b.myketSku || "") || null,
     sortOrder: int(b.sortOrder, existing?.sortOrder ?? 0),
     active: b.active === undefined ? existing?.active ?? true : Boolean(b.active),

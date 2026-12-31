@@ -1022,7 +1022,7 @@ function WelcomeOfferPanel({ api, plans, features }: { api: Api; plans: Plan[]; 
   );
 }
 
-interface SmsPackRow { key: string; name: string; count: number; priceToman: number; active: boolean }
+interface SmsPackRow { key: string; name: string; count: number; priceToman: number; active: boolean; bazaarSku?: string | null }
 
 /** بسته‌های پیامکی که مطب‌ها جدا از اشتراک می‌خرند (کارت‌به‌کارت، با تأیید شما در «فروش») */
 function SmsPacksPanel({ api }: { api: Api }) {
@@ -1054,7 +1054,7 @@ function SmsPacksPanel({ api }: { api: Api }) {
       <CardHeader className="pb-2">
         <CardTitle className="text-base">بسته‌های پیامک</CardTitle>
         <p className="text-xs text-muted-foreground">
-          مطب از صفحهٔ «اشتراک» بسته را می‌خرد؛ بعد از تأیید واریز در «فروش»، پیامک‌ها به حسابش اضافه می‌شود. تاریخ انقضا ندارد و بعد از سهمیهٔ ماهانهٔ اشتراک مصرف می‌شود. تعداد و قیمت هر بسته را خودتان بنویسید؛ بسته‌ای که قیمت ندارد به مطب‌ها نشان داده نمی‌شود.
+          مطب از صفحهٔ «اشتراک» بسته را می‌خرد؛ بعد از تأیید واریز در «فروش»، پیامک‌ها به حسابش اضافه می‌شود. تاریخ انقضا ندارد و بعد از سهمیهٔ ماهانهٔ اشتراک مصرف می‌شود. تعداد و قیمت هر بسته را خودتان بنویسید؛ بسته‌ای که قیمت ندارد به مطب‌ها نشان داده نمی‌شود. در برنامهٔ کافه‌بازار فقط بسته‌ای فروخته می‌شود که «شناسهٔ محصول بازار» دارد.
         </p>
       </CardHeader>
       <CardContent className="space-y-2 text-sm">
@@ -1077,6 +1077,10 @@ function SmsPacksPanel({ api }: { api: Api }) {
                 <Input className="h-8 min-w-0" value={r.priceToman || ""} onChange={(e) => set(i, { priceToman: num(e.target.value) })} dir="ltr" inputMode="numeric" />
               </label>
             </div>
+            <label className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+              <span className="shrink-0">شناسهٔ محصول بازار</span>
+              <Input className="h-8 min-w-0" value={r.bazaarSku ?? ""} onChange={(e) => set(i, { bazaarSku: e.target.value.trim() || null })} dir="ltr" placeholder="sms_500" />
+            </label>
           </div>
         ))}
         <div className="flex flex-wrap gap-2 pt-1">

@@ -45,6 +45,7 @@ async function preparePlatform(): Promise<void> {
   const { ensurePlatformAdmin } = await import("./platform/admin-routes");
   const { ensureSectionsSchema } = await import("./platform/sections");
   const { ensureExtrasSchema } = await import("./platform/extras");
+  const { ensureBazaarSchema } = await import("./platform/bazaar");
   const { runSectionReminders } = await import("./platform/section-reminders");
   const { startNightlyBackups } = await import("./platform/backups");
   await ensurePlatformSchema();
@@ -52,6 +53,7 @@ async function preparePlatform(): Promise<void> {
   await ensureLoginsSchema();
   await ensureSectionsSchema();
   await ensureExtrasSchema();
+  await ensureBazaarSchema();
   await seedDefaultPlans();
   await ensurePlatformAdmin();
   setMigrationsFolder(migrationsFolder);

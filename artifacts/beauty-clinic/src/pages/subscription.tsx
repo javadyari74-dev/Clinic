@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { customFetch } from "@workspace/api-client-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -16,10 +16,11 @@ import { FEATURE_LABELS, useClinic, usePlatformInfo, type PlanSummary, type SmsP
 import { Crown, Check, Copy, Gift, MessageSquare, Users, Phone } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { periodLabel } from "@/lib/plan-period";
+import { buyInBazaar, inBazaarApp, redeemOwned } from "@/lib/bazaar";
 
 const toman = (n: number) => toPersianDigits(Math.round(n).toLocaleString("en-US"));
 
-function PlanCard({ plan, current, onBuy }: { plan: PlanSummary; current: boolean; onBuy?: () => void }) {
+function PlanCard({ plan, current, onBuy, buyLabel, busy }: { plan: PlanSummary; current: boolean; onBuy?: () => void; buyLabel?: string; busy?: boolean }) {
   const info = usePlatformInfo();
   const support = info.data?.supportPhone;
   const features = plan.features.filter((f) => FEATURE_LABELS[f]);
@@ -50,8 +51,8 @@ function PlanCard({ plan, current, onBuy }: { plan: PlanSummary; current: boolea
           <span className="inline-flex items-center gap-1"><Users className="h-3 w-3" />{toPersianDigits(plan.maxUsers)} کاربر</span>
         </div>
         {!plan.isFree && onBuy && (
-          <Button className="mt-auto" size="sm" variant={current ? "outline" : "default"} onClick={onBuy}>
-            {current ? "تمدید" : "خرید اشتراک"}
+          <Button className="mt-auto" size="sm" variant={current ? "outline" : "default"} onClick={onBuy} disabled={busy}>
+            {busy ? <Spinner className="size-4" /> : buyLabel ?? (current ? "تمدید" : "خرید اشتراک")}
           </Button>
         )}
         {!plan.isFree && !current && !onBuy && (
@@ -210,6 +211,21 @@ export default function Subscription() {
   const [name, setName] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [buying, setBuying] = useState<Purchase | null>(null);
+  // برنامهٔ بازار: فقط پرداخت درون‌برنامه‌ای بازار (قانون بازار)
+  const bazaar = inBazaarApp();
+  const [bazaarBusy, setBazaarBusy] = useState<string | null>(null);
+  const busyWith = (sku?: string | null) => Boolean(sku) && bazaarBusy === sku;
+  useEffect(() => {
+    if (!bazaar) return;
+    // خریدی که پولش در بازار پرداخت شده ولی به مطب داده نشده (مثلاً برنامه وسط کار بسته شد)
+    void redeemOwned().then((n) => {
+      if (n > 0) {
+        void queryClient.invalidateQueries({ queryKey: ["/api/clinic/me"] });
+        toast({ title: "خرید قبلی شما از بازار ثبت شد" });
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bazaar]);
 
   if (isLoading || !data?.clinic || !data.plan) {
     return (
@@ -219,6 +235,9 @@ export default function Subscription() {
     );
   }
   const { clinic, plan } = data;
+  // در برنامهٔ بازار فقط چیزهایی که در بازار محصول دارند
+  const plansForSale = (data.plans ?? []).filter((p) => !bazaar || p.isFree || p.bazaarSku);
+  const packsForSale = (data.smsPacks ?? []).filter((p) => !bazaar || p.bazaarSku);
   const nameVal = name ?? clinic.name;
   const trial = plan.paid && plan.forSale === false;
   const smsExtra = plan.smsExtra ?? 0;
@@ -239,6 +258,22 @@ export default function Subscription() {
       toastApiError(err, "ذخیرهٔ نام مطب ناموفق بود");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function buyBazaar(sku: string, what: string) {
+    if (!data?.bazaarPayload) return;
+    setBazaarBusy(sku);
+    try {
+      const r = await buyInBazaar(sku, data.bazaarPayload);
+      if (r.ok) {
+        await queryClient.invalidateQueries({ queryKey: ["/api/clinic/me"] });
+        toast({ title: `${what} فعال شد`, description: "پرداخت از کافه‌بازار انجام شد." });
+      } else if (!("cancelled" in r && r.cancelled)) {
+        toast({ title: "خرید انجام نشد", description: r.message, variant: "destructive" });
+      }
+    } finally {
+      setBazaarBusy(null);
     }
   }
 
@@ -313,11 +348,23 @@ export default function Subscription() {
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {(data.plans ?? []).map((p) => (
-          <PlanCard key={p.key} plan={p} current={p.key === plan.key} onBuy={() => setBuying({ kind: "plan", plan: p })} />
+        {plansForSale.map((p) => (
+          <PlanCard
+            key={p.key}
+            plan={p}
+            current={p.key === plan.key}
+            onBuy={bazaar ? () => void buyBazaar(p.bazaarSku!, `اشتراک «${p.name}»`) : () => setBuying({ kind: "plan", plan: p })}
+            buyLabel={bazaar ? (p.key === plan.key ? "تمدید از بازار" : "خرید از بازار") : undefined}
+            busy={busyWith(p.bazaarSku)}
+          />
         ))}
       </div>
-      {(data.smsPacks ?? []).length > 0 && (
+      {bazaar && plansForSale.length === 0 && (
+        <p className="rounded-xl border p-3 text-sm text-muted-foreground" data-testid="bazaar-none">
+          فعلاً اشتراکی برای خرید از داخل برنامه تعریف نشده است.
+        </p>
+      )}
+      {packsForSale.length > 0 && (
         <Card>
           <CardHeader className="pb-2">
             <CardTitle className="flex items-center gap-2 text-base"><MessageSquare className="h-4 w-4 text-primary" /> خرید بستهٔ پیامک</CardTitle>
@@ -327,20 +374,26 @@ export default function Subscription() {
             </CardDescription>
           </CardHeader>
           <CardContent className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {(data.smsPacks ?? []).map((pk) => (
+            {packsForSale.map((pk) => (
               <div key={pk.key} className="flex items-center justify-between gap-2 rounded-2xl border p-3">
                 <div>
                   <div className="font-bold">{pk.name}</div>
                   <div className="text-xs text-muted-foreground">{toPersianDigits(pk.count)} پیامک · {toman(pk.priceToman)} تومان</div>
                 </div>
-                <Button size="sm" onClick={() => setBuying({ kind: "sms", pack: pk })}>خرید</Button>
+                <Button
+                  size="sm"
+                  disabled={busyWith(pk.bazaarSku)}
+                  onClick={bazaar ? () => void buyBazaar(pk.bazaarSku!, `${toPersianDigits(pk.count)} پیامک`) : () => setBuying({ kind: "sms", pack: pk })}
+                >
+                  {busyWith(pk.bazaarSku) ? <Spinner className="size-4" /> : bazaar ? "خرید از بازار" : "خرید"}
+                </Button>
               </div>
             ))}
           </CardContent>
         </Card>
       )}
-      <RequestsHistory />
-      {buying && <BuyDialog item={buying} paymentInfo={data.paymentInfo} supportPhone={data.supportPhone} onClose={() => setBuying(null)} />}
+      {!bazaar && <RequestsHistory />}
+      {!bazaar && buying && <BuyDialog item={buying} paymentInfo={data.paymentInfo} supportPhone={data.supportPhone} onClose={() => setBuying(null)} />}
     </div>
   );
 }

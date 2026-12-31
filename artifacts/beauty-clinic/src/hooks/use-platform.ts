@@ -23,6 +23,8 @@ export interface SmsPackSummary {
   name: string;
   count: number;
   priceToman: number;
+  /** Product id in Cafe Bazaar, for buying it in the Bazaar app */
+  bazaarSku?: string | null;
 }
 
 export interface PlanSummary {
@@ -62,6 +64,8 @@ export interface ClinicMe {
     forSale?: boolean;
   };
   smsPacks?: SmsPackSummary[];
+  /** Payload of a purchase in the Bazaar app (ties it to this clinic) */
+  bazaarPayload?: string;
   features?: { key: string; label: string; core: boolean }[];
   plans?: PlanSummary[];
   supportPhone?: string;
