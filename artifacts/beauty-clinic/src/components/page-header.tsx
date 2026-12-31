@@ -32,7 +32,7 @@ export function PageHeader({
     >
       <span aria-hidden className="pointer-events-none absolute -left-16 -top-28 h-64 w-64 rounded-full bg-white/10" />
       <span aria-hidden className="pointer-events-none absolute left-40 -bottom-24 h-40 w-40 rounded-full bg-white/5" />
-      <div className="relative min-w-0">
+      <div className="relative min-w-0" data-tour="page-title">
         <h1 className="flex items-center gap-2 text-2xl md:text-[26px] font-extrabold tracking-tight [&_svg]:h-6 [&_svg]:w-6">
           {icon}
           {title}
@@ -42,6 +42,7 @@ export function PageHeader({
       </div>
       {actions && (
         <div
+          data-tour="page-actions"
           className={cn(
             "relative flex flex-wrap items-center gap-2",
             // دکمه‌ها روی گرادیان: سفید و قرصی

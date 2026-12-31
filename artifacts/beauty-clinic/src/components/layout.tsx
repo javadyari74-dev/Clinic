@@ -31,7 +31,8 @@ import {
   Lock,
   Crown,
   X,
-  Megaphone, Blocks, Package, CalendarCheck2, UserRoundPlus, Send, Clock3 } from "lucide-react";
+  Megaphone, Blocks, Package, CalendarCheck2, UserRoundPlus, Send, Clock3, GraduationCap } from "lucide-react";
+import { TourProvider, useTour } from "./app-tour";
 import { useQuery } from "@tanstack/react-query";
 import { customFetch } from "@workspace/api-client-react";
 import { cn } from "@/lib/utils";
@@ -391,6 +392,7 @@ export function Layout({ children }: { children: ReactNode }) {
         })}
       </nav>
       <div className="p-4 space-y-2">
+        <TourButton onStart={() => setIsMobileOpen(false)} />
         <div className="flex items-center gap-3 px-3 py-2 rounded-full bg-black/20">
           <div className="w-8 h-8 rounded-full bg-sidebar-primary flex items-center justify-center text-sidebar-primary-foreground font-bold flex-shrink-0">
             {user?.role === "admin" ? <ShieldCheck className="h-4 w-4" /> : user?.role === "laser_operator" ? <Zap className="h-4 w-4" /> : <UserCircle className="h-4 w-4" />}
@@ -419,9 +421,19 @@ export function Layout({ children }: { children: ReactNode }) {
     </div>
   );
 
+  // آموزش قدم‌به‌قدم: فقط بخش‌هایی که همین کاربر در منو می‌بیند؛ بار اول هر کاربر خودکار
+  const tourPaths = new Set(visibleItems.map((i) => i.href));
+  const isLockedPath = (path: string) => {
+    const item = navItems.find((i) => i.href === path);
+    return Boolean(item && isLocked(item.feature ?? (item.permission ? PERMISSION_FEATURE[item.permission] : undefined)));
+  };
+  const tourUser = !user ? "" : online ? (clinic.data?.clinic ? `${clinic.data.clinic.id}:${user.username}` : "") : user.username;
+  const tourAuto = import.meta.env.MODE !== "test" && !clinic.data?.accessClosed && location !== "/account-security" && location !== "/subscription";
+
   return (
+    <TourProvider allowedPaths={tourPaths} isLockedPath={isLockedPath} userKey={tourUser} autoStart={tourAuto}>
     <div className="flex h-screen overflow-hidden bg-background w-full" dir="rtl">
-      <aside className="hidden md:block w-64 flex-shrink-0 z-10 shadow-[0_0_40px_-12px_rgba(127,29,29,0.45)]">
+      <aside data-tour="sidebar" className="hidden md:block w-64 flex-shrink-0 z-10 shadow-[0_0_40px_-12px_rgba(127,29,29,0.45)]">
         <SidebarContent />
       </aside>
 
@@ -434,10 +446,10 @@ export function Layout({ children }: { children: ReactNode }) {
 
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden relative">
         <header className="flex items-center gap-3 h-14 px-4 md:px-8 bg-background/80 backdrop-blur-sm sticky top-0 z-20">
-          <Button variant="ghost" size="icon" className="md:hidden flex-shrink-0" onClick={() => setIsMobileOpen(true)}>
+          <Button variant="ghost" size="icon" className="md:hidden flex-shrink-0" onClick={() => setIsMobileOpen(true)} data-tour="menu-button" aria-label="منو">
             <Menu className="h-5 w-5" />
           </Button>
-          <div className="flex-1">
+          <div className="flex-1" data-tour="search">
             <GlobalSearch />
           </div>
           <ThemeToggle />
@@ -457,5 +469,26 @@ export function Layout({ children }: { children: ReactNode }) {
         </main>
       </div>
     </div>
+    </TourProvider>
+  );
+}
+
+/** پایین منو: آموزش قدم‌به‌قدم برنامه را دوباره باز می‌کند. */
+function TourButton({ onStart }: { onStart: () => void }) {
+  const tour = useTour();
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        onStart();
+        // بعد از بسته شدن منوی موبایل
+        window.setTimeout(() => tour.start(), 250);
+      }}
+      className="flex w-full items-center gap-3 rounded-full px-4 py-2 text-sm text-sidebar-foreground/80 transition-colors hover:bg-white/10 hover:text-sidebar-foreground"
+      data-testid="tour-start"
+    >
+      <GraduationCap className="h-5 w-5" />
+      آموزش برنامه
+    </button>
   );
 }
