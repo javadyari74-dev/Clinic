@@ -1,8 +1,8 @@
 {
   "name": "doctor-yari-clinic-desktop",
   "productName": "Doctor Yari Clinic",
-  "version": "1.2.0",
-  "description": "Standalone desktop application for Doctor Yari Beauty Clinic management system",
+  "version": "2.0.0",
+  "description": "Offline Windows app of Doctor Yari beauty clinic (server and database on this computer)",
   "author": "Doctor Yari Clinic",
   "license": "MIT",
   "private": true,
@@ -10,16 +10,20 @@
   "scripts": {
     "assemble": "node scripts/assemble.mjs",
     "start": "npm run assemble && electron .",
+    "start:prebuilt": "electron .",
     "dist": "npm run assemble && electron-builder --win --x64",
     "dist:dir": "npm run assemble && electron-builder --win --x64 --dir",
     "dist:prebuilt": "electron-builder --win --x64",
-    "dist:prebuilt:dir": "electron-builder --win --x64 --dir"
+    "dist:prebuilt:dir": "electron-builder --win --x64 --dir",
+    "setup:linux": "electron-builder --win --x64 --dir && makensis -DVERSION=$npm_package_version installer.nsi",
+    "setup": "electron-builder --win --x64 --dir && makensis -DVERSION=%npm_package_version% installer.nsi"
   },
   "dependencies": {
     "@libsql/client": "^0.15.4"
   },
   "devDependencies": {
     "electron": "^33.4.11",
-    "electron-builder": "^25.1.8"
+    "electron-builder": "^25.1.8",
+    "resedit": "^2.0.3"
   }
 }

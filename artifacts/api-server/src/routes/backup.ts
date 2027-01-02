@@ -1,5 +1,6 @@
 import { Router, type IRouter, type Request } from "express";
 import { eq, or, sql } from "drizzle-orm";
+import { restoreLocalSections } from "../platform/local-clinic";
 import {
   db,
   patientsTable,
@@ -333,6 +334,15 @@ router.post("/backup/restore", async (req, res): Promise<void> => {
 
     // تضمین وجود حساب مدیر تا امکان ورود همیشه باقی بماند
     await seedAdminUser();
+
+    // نسخهٔ تک‌مطبی: بخش‌های ویژهٔ خود مطب (فقط وقتی فایل آن‌ها را دارد)
+    if (Array.isArray(data.customSections)) {
+      try {
+        await restoreLocalSections(data.customSections);
+      } catch (err) {
+        logger.warn({ err }, "restoring the clinic's own sections failed");
+      }
+    }
 
     // اصلاح‌های یک‌باره‌ای که دادهٔ فایل (پشتیبان قدیمی) هنوز نگرفته؛ خطا بازیابی را باطل نمی‌کند
     let warning: string | undefined;

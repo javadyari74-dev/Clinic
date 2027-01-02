@@ -26,7 +26,7 @@ import { PriceInput } from "@/components/price-input";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
-import { useClinicName, useCustomSections } from "@/hooks/use-platform";
+import { useClinicName, useCustomSections, useIsOnline } from "@/hooks/use-platform";
 import { apiErrorMessage } from "@/lib/api-error";
 import { formatShamsiDate, toPersianDigits } from "@/lib/format";
 import {
@@ -1009,6 +1009,8 @@ function CustomSectionBody() {
   const [page, setPage] = useState(1);
   const [view, setView] = useState<"list" | "board" | "report">("list");
   const [formLinkOpen, setFormLinkOpen] = useState(false);
+  // لینک فرم آنلاین سایت عمومی لازم دارد؛ در نسخهٔ آفلاین نیست
+  const online = useIsOnline();
   const [statusFilter, setStatusFilter] = useState("");
   const actions = useRecordActions(section);
   const opts = useSectionOptions(section, Boolean(section?.workflow?.assign && section.allowed));
@@ -1055,7 +1057,7 @@ function CustomSectionBody() {
             >
               <Download className="h-4 w-4" /> <span className="hidden sm:inline">خروجی اکسل</span>
             </Button>
-            {section.patientLink !== "none" && section.fields.some((f) => PUBLIC_TYPES.has(f.type)) && (
+            {online && section.patientLink !== "none" && section.fields.some((f) => PUBLIC_TYPES.has(f.type)) && (
               <Button variant="outline" aria-label="فرم آنلاین" title="فرم آنلاین برای بیمار" onClick={() => setFormLinkOpen(true)}><Link2 className="h-4 w-4" /> <span className="hidden sm:inline">فرم آنلاین</span></Button>
             )}
             <Button onClick={() => actions.setEditing("new")}><Plus className="h-4 w-4" /> ثبت جدید</Button>

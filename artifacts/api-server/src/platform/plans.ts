@@ -1,5 +1,6 @@
 // Plans and the features each one unlocks. The platform owner edits plans
 // in the admin panel; these are only the starting values.
+import { isMultiTenant } from "@workspace/db";
 import { q, q1, exec, getPlatformSetting, setPlatformSetting } from "./store";
 
 export interface FeatureDef {
@@ -133,6 +134,8 @@ const TRIAL_PLAN: Plan = {
   forSale: false,
 };
 
+const OFFLINE_PLAN: Plan = { ...TRIAL_PLAN, key: "offline", name: "نسخهٔ مطب", description: "", smsMonthlyQuota: 0, maxUsers: 1000, durationDays: 0 };
+
 type PlanRow = {
   key: string; name: string; description: string; features: string; sms_monthly_quota: number; max_users: number;
   price_toman: number; duration_days: number; is_free: number; bazaar_sku: string | null; myket_sku: string | null;
@@ -255,6 +258,8 @@ export interface EffectivePlan {
 
 /** The plan in force for a clinic right now: its paid plan until it expires, then the free plan. */
 export async function effectivePlan(tenant: { plan_key: string | null; plan_expires_at: number | null }, nowSec = Math.floor(Date.now() / 1000)): Promise<EffectivePlan> {
+  // نسخهٔ تک‌مطبی (مطب خود صاحب نرم‌افزار): اشتراکی در کار نیست و همهٔ امکانات باز است
+  if (!isMultiTenant()) return { plan: OFFLINE_PLAN, paid: true, expiresAt: null, features: new Set(ALL_FEATURES) };
   const paidPlan = await getPlan(tenant.plan_key);
   const expiresAt = tenant.plan_expires_at == null ? null : Number(tenant.plan_expires_at);
   const active = paidPlan && paidPlan.active !== false && !paidPlan.isFree && (expiresAt === null || expiresAt > nowSec);

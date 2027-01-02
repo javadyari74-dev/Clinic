@@ -5,6 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createClient, type Client, type InValue } from "@libsql/client";
+import { currentDbPath, isMultiTenant } from "@workspace/db";
 
 export const PLATFORM_DATA_DIR = path.resolve(process.env.PLATFORM_DATA_DIR ?? path.join(process.cwd(), "platform-data"));
 
@@ -12,6 +13,12 @@ let client: Client | null = null;
 
 export function platformClient(): Client {
   if (!client) {
+    if (!isMultiTenant()) {
+      // نسخهٔ تک‌مطبی: جدول‌های کمکی (مثل تعریف بخش‌های ویژه) داخل همان فایل دادهٔ مطب،
+      // تا با جابه‌جایی یا پشتیبان فایل مطب همه با هم بمانند
+      client = createClient({ url: `file:${currentDbPath()}` });
+      return client;
+    }
     fs.mkdirSync(PLATFORM_DATA_DIR, { recursive: true });
     client = createClient({ url: `file:${path.join(PLATFORM_DATA_DIR, "platform.db")}` });
   }

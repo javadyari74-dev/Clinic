@@ -184,7 +184,8 @@ export function useCustomSections() {
   return useQuery({
     queryKey: ["/api/custom-sections"],
     queryFn: () => customFetch<import("@/lib/custom-sections").ClinicSection[]>("/api/custom-sections"),
-    enabled: Boolean(user) && info.data?.multiTenant === true,
+    // نسخهٔ آفلاین هم بخش‌های ویژهٔ خود مطب را دارد
+    enabled: Boolean(user) && info.isSuccess,
     staleTime: 5 * 60_000,
   });
 }

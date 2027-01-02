@@ -223,13 +223,12 @@ router.use(surveysRouter);
 router.use(loyaltyRouter);
 router.use(purchasesRouter);
 // نسخهٔ آنلاین: بخش‌های دلخواهی که مدیر سامانه ساخته (دسترسی هر بخش داخل خود مسیرها بررسی می‌شود)
-if (isMultiTenant()) {
-  router.use(sectionRouter);
-  router.use(packageRouter);
-  router.use(clinicBookingRouter);
-  router.use(payrollRouter);
-  router.use(leadRouter);
-  router.use(campaignRouter);
-}
+// (نسخهٔ تک‌مطبی هم همه را دارد، جز رزرو آنلاین که سایت عمومی لازم دارد)
+router.use(sectionRouter);
+router.use(packageRouter);
+if (isMultiTenant()) router.use(clinicBookingRouter);
+router.use(payrollRouter);
+router.use(leadRouter);
+router.use(campaignRouter);
 
 export default router;

@@ -50,6 +50,7 @@ import {
   runPendingDataFixes,
 } from "@workspace/db";
 import { logger } from "./logger";
+import { exportLocalSections } from "../platform/local-clinic";
 import { backfillLoyaltyMembers } from "./loyalty";
 import {
   BILLED_CASHBACK_FIX_KEY,
@@ -255,6 +256,9 @@ export async function buildBackupData(): Promise<{
     db.select().from(smsCampaignsTable),
   ]);
 
+  // نسخهٔ تک‌مطبی: تعریف بخش‌های ویژه‌ای که خود مطب ساخته (نسخهٔ آنلاین: undefined)
+  const localSections = await exportLocalSections();
+
   return {
     exportedAt: new Date().toISOString(),
     version: BACKUP_VERSION,
@@ -262,6 +266,7 @@ export async function buildBackupData(): Promise<{
     // appSettings نمی‌آیند؛ این فهرست به بازیابی می‌گوید کدام اصلاح هنوز لازم است)
     dataFixes: appSettings.map((r) => r.key).filter((k) => k.startsWith(DATA_FIX_KEY_PREFIX)).sort(),
     data: {
+      ...(localSections ? { customSections: localSections } : {}),
       patients,
       services,
       staff,

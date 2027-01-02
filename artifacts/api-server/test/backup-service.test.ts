@@ -31,6 +31,8 @@ beforeAll(async () => {
 // Every section the manual download, auto backup, and pre-merge safety backup
 // must all contain — the canonical schema of a version-5 backup file.
 const EXPECTED_SECTIONS = [
+  // نسخهٔ تک‌مطبی: تعریف بخش‌های ویژه‌ای که خود مطب ساخته
+  "customSections",
   "patients",
   "services",
   "staff",

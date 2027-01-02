@@ -2,12 +2,12 @@
 // پیش‌نمایش تعداد و ارسال از سهمیهٔ پیامک مطب. ارسال در پس‌زمینه انجام می‌شود.
 import { Router, type IRouter } from "express";
 import { and, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
-import { appointmentsTable, currentTenantId, db, patientsTable, smsCampaignsTable } from "@workspace/db";
+import { appointmentsTable, db, patientsTable, smsCampaignsTable } from "@workspace/db";
 import { logActivity } from "../lib/activity";
 import { logger } from "../lib/logger";
 import { birthShamsiMonthDay } from "../lib/scheduled-sms";
 import { normalizePhone, renderTemplate, sendSms } from "../lib/sms";
-import { getTenant } from "./tenants";
+import { clinicTenant } from "./local-clinic";
 
 const router: IRouter = Router();
 const MAX_RECIPIENTS = 3000;
@@ -99,8 +99,7 @@ router.post("/campaigns", async (req, res) => {
   const list = await findRecipients(filter);
   if (list.length === 0) return void res.status(400).json({ message: "با این فیلتر گیرنده‌ای پیدا نشد" });
   if (list.length > MAX_RECIPIENTS) return void res.status(400).json({ message: `گیرنده‌ها بیش از ${MAX_RECIPIENTS} نفرند؛ فیلتر را محدودتر کنید` });
-  const tid = currentTenantId();
-  const clinicName = tid === null ? "" : (await getTenant(tid))?.name ?? "";
+  const clinicName = (await clinicTenant())?.name ?? "";
   const [row] = await db.insert(smsCampaignsTable).values({ title, filter: JSON.stringify(filter), text, recipients: list.length, createdBy: req.jwtUser?.username ?? null }).returning();
   await logActivity("create", "sms_campaign", row.id, `کمپین پیامکی «${title}» برای ${list.length} نفر`);
   res.status(201).json(row);

@@ -5,6 +5,7 @@
 // کلید بخش و کلید هر فیلد یک بار ساخته می‌شود و عوض نمی‌شود؛ پس تغییر نام، جابه‌جایی یا
 // حذف یک فیلد به داده‌های ذخیره‌شده آسیبی نمی‌زند (فیلد حذف‌شده فقط دیگر نمایش داده نمی‌شود).
 import crypto from "node:crypto";
+import { isMultiTenant } from "@workspace/db";
 import { exec, q, q1 } from "./store";
 import { effectivePlan } from "./plans";
 import type { TenantRow } from "./tenants";
@@ -260,12 +261,18 @@ function normalizeWorkflow(raw: unknown): SectionWorkflow | null {
   return { statuses, assign: Boolean(w.assign) };
 }
 
+// نسخهٔ تک‌مطبی: جدول داخل فایل دادهٔ مطب است؛ اگر هنوز ساخته نشده (مثلاً فایل تازه) همین‌جا ساخته می‌شود
+let localReady: Promise<void> | null = null;
+const ready = (): Promise<void> => (isMultiTenant() ? Promise.resolve() : (localReady ??= ensureSectionsSchema()));
+
 export async function listSections(): Promise<CustomSection[]> {
+  await ready();
   const rows = await q<SectionRow>("SELECT * FROM custom_sections ORDER BY sort_order, created_at");
   return rows.map(fromRow);
 }
 
 export async function getSection(key: string): Promise<CustomSection | undefined> {
+  await ready();
   const r = await q1<SectionRow>("SELECT * FROM custom_sections WHERE key = ?", [key]);
   return r ? fromRow(r) : undefined;
 }
@@ -446,6 +453,7 @@ export function normalizeSection(input: Record<string, unknown>, existing?: Cust
 }
 
 export async function saveSection(s: Omit<CustomSection, "createdAt" | "updatedAt">): Promise<void> {
+  await ready();
   await exec(
     `INSERT INTO custom_sections (key, name, icon, color, description, fields, patient_link, plans, tenant_ids, sort_order, active, extra)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)

@@ -21,12 +21,19 @@ files:
   - package.json
   - dist/**
 
+# آیکون و مشخصات exe را build/after-pack.cjs می‌گذارد (بدون wine/rcedit، روی لینوکس و ویندوز)
+afterPack: build/after-pack.cjs
+
 win:
+  icon: build/icon.ico
+  signAndEditExecutable: false
   target:
     - nsis
   artifactName: DoctorYariClinic-Setup-${version}.${ext}
 
 nsis:
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true

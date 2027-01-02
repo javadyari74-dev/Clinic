@@ -1,6 +1,7 @@
 import { applyTheme } from "@/lib/theme";
 import { createRoot } from "react-dom/client";
 import App from "./App";
+import "./fonts.css";
 import "./index.css";
 import "react-multi-date-picker/styles/layouts/mobile.css";
 import { setAuthTokenGetter } from "@workspace/api-client-react";

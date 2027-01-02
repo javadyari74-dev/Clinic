@@ -7,14 +7,13 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { PatientPackageCard, SellPackageDialog } from "@/components/package-ui";
 import { useAuth } from "@/hooks/use-auth";
-import { useFeatureLock, useIsOnline } from "@/hooks/use-platform";
+import { useFeatureLock } from "@/hooks/use-platform";
 import type { PatientPackage } from "@/lib/packages";
 
 export function PatientPackagesCard({ patientId }: { patientId: number }) {
-  const online = useIsOnline();
   const isLocked = useFeatureLock();
   const { hasPermission } = useAuth();
-  const can = online && !isLocked("packages") && (hasPermission("payments") || hasPermission("patients") || hasPermission("appointments"));
+  const can = !isLocked("packages") && (hasPermission("payments") || hasPermission("patients") || hasPermission("appointments"));
   const [selling, setSelling] = useState(false);
   const list = useQuery({
     queryKey: ["patient-packages", "patient", patientId],

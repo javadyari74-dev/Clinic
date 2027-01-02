@@ -22,7 +22,7 @@ export function CustomDashboardCards() {
   const cards = useQuery({
     queryKey: ["custom-dashboard"],
     queryFn: () => customFetch<Card[]>("/api/custom-dashboard"),
-    enabled: info.data?.multiTenant === true,
+    enabled: info.isSuccess,
     staleTime: 60_000,
   });
   if (!cards.data?.length) return null;

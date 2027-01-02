@@ -2,14 +2,14 @@
 // تاریخش به بیمار پیامک می‌شود. در دور پیامک‌های زمان‌بندی‌شدهٔ هر مطب اجرا می‌شود، از
 // ساعت ارسال خودکار روزانهٔ مطب به بعد؛ هر رکورد/فیلد/تاریخ فقط یک بار (scheduled_sms).
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { currentTenantId, customRecordsTable, db, patientsTable } from "@workspace/db";
+import { customRecordsTable, db, patientsTable } from "@workspace/db";
 import { getSmsSettings, renderTemplate, sendSms, toPersianDigits } from "../lib/sms";
 import { claimScheduledSms, finishScheduledSms, tehranParts } from "../lib/scheduled-sms";
 import { gregorianToJalali } from "../lib/shamsi";
 import { logger } from "../lib/logger";
 import { sectionsForTenant, valueText, type CustomSection } from "./sections";
 import { tehranInstant } from "../lib/tehran-time";
-import { getTenant } from "./tenants";
+import { clinicTenant } from "./local-clinic";
 
 const DAY_MS = 86_400_000;
 
@@ -81,8 +81,7 @@ async function runAftercare(sections: CustomSection[], tenantName: string, nowMs
 }
 
 export async function runSectionReminders(nowMs = Date.now()): Promise<number> {
-  const tenantId = currentTenantId();
-  const tenant = tenantId === null ? undefined : await getTenant(tenantId);
+  const tenant = await clinicTenant();
   if (!tenant) return 0;
   const sections = (await sectionsForTenant(tenant)).filter((s) => !s.locked && s.patientLink !== "none");
   const jobs = sections.flatMap((s) => s.fields.filter((f) => f.type === "date" && f.reminder?.enabled).map((f) => ({ s, f })));

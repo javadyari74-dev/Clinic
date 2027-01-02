@@ -31,6 +31,11 @@ async function prepareSingleClinic(): Promise<void> {
   await prepareClinicDb(migrationsFolder);
   logger.info("Database migrations applied successfully");
   await seedAdminUser();
+  // بخش‌های ویژهٔ خود مطب (تعریفشان داخل همان فایل دادهٔ مطب) و یادآوری/پیامک بعد از خدمتشان
+  const { ensureSectionsSchema } = await import("./platform/sections");
+  const { runSectionReminders } = await import("./platform/section-reminders");
+  await ensureSectionsSchema();
+  addClinicSmsJob({ name: "section-reminders", run: () => runSectionReminders() });
 }
 
 /** Online server (MULTI_TENANT=1): the clinic registry, plans, central SMS. */

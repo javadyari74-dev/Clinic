@@ -36,6 +36,7 @@ import {
 } from "./sections";
 import { FORM_LINK_DAYS, createFormLink, publicBaseUrl, publicFields } from "./forms";
 import { getTenant } from "./tenants";
+import { clinicTenant, clinicTenantId } from "./local-clinic";
 import { recordSmsVars } from "./section-reminders";
 import { hiddenService } from "../lib/hidden-service";
 
@@ -55,8 +56,7 @@ async function currentAccess(req: Request): Promise<Access | null> {
 
 /** Loads the section for this clinic and checks the user may use it; answers the request itself when not. */
 async function openSection(req: Request, res: Response): Promise<CustomSection | null> {
-  const tenantId = currentTenantId();
-  const tenant = tenantId === null ? undefined : await getTenant(tenantId);
+  const tenant = await clinicTenant();
   if (!tenant) {
     res.status(404).json({ message: "پیدا نشد" });
     return null;
@@ -193,8 +193,7 @@ function productsOf(section: CustomSection, data: Record<string, unknown>): Prod
 }
 
 async function hasFeature(feature: string): Promise<boolean> {
-  const tenantId = currentTenantId();
-  const tenant = tenantId === null ? undefined : await getTenant(tenantId);
+  const tenant = await clinicTenant();
   if (!tenant) return false;
   return (await effectivePlan(tenant)).features.has(feature);
 }
@@ -509,8 +508,7 @@ router.get("/custom-sections/:key/options", async (req, res) => {
 
 // ── Sections this user can open ─────────────────────────────────────────────────
 router.get("/custom-sections", async (req, res) => {
-  const tenantId = currentTenantId();
-  const tenant = tenantId === null ? undefined : await getTenant(tenantId);
+  const tenant = await clinicTenant();
   if (!tenant) return void res.json([]);
   const user = await currentAccess(req);
   const all = await sectionsForTenant(tenant);
@@ -739,8 +737,7 @@ router.post("/custom-sections/:key/records/:id/sms", async (req, res) => {
   if (!p?.phone) return void res.status(400).json({ message: "شمارهٔ موبایل بیمار ثبت نشده است" });
   const raw = String(req.body?.text ?? "").trim().slice(0, 500);
   if (!raw) return void res.status(400).json({ message: "متن پیامک خالی است" });
-  const tenantId = currentTenantId();
-  const tenant = tenantId === null ? undefined : await getTenant(tenantId);
+  const tenant = await clinicTenant();
   const text = renderTemplate(raw, recordSmsVars(section, JSON.parse(row.data), p.name, tenant?.name ?? ""));
   const result = await sendSms({ to: p.phone, text, eventType: "manual", recipientName: p.name, patientId: p.id });
   if (!result.ok) return void res.status(400).json({ message: result.error ?? "پیامک فرستاده نشد" });
@@ -761,7 +758,8 @@ router.post("/custom-sections/:key/form-links", async (req, res) => {
     ? await db.select({ id: patientsTable.id, name: patientsTable.name, phone: patientsTable.phone }).from(patientsTable).where(eq(patientsTable.id, patientId)).get()
     : undefined;
   if (!p) return void res.status(400).json({ message: "بیمار را انتخاب کنید" });
-  const tenantId = currentTenantId()!;
+  const tenantId = currentTenantId();
+  if (tenantId === null) return void res.status(400).json({ message: "لینک فرم آنلاین فقط در نسخهٔ آنلاین (سایت) کار می‌کند" });
   const tenant = await getTenant(tenantId);
   const link = await createFormLink(tenantId, section.key, p.id, req.jwtUser?.username ?? null);
   const url = `${await publicBaseUrl(req, req.body?.origin)}/f/${link.token}`;
@@ -786,7 +784,7 @@ async function clinicOwnSections(tenantId: number): Promise<CustomSection[]> {
 }
 
 function clinicAdmin(req: Request, res: Response): number | null {
-  const tenantId = currentTenantId();
+  const tenantId = clinicTenantId();
   if (tenantId === null || req.jwtUser?.role !== "admin") {
     res.status(403).json({ message: "فقط مدیر مطب می‌تواند بخش بسازد" });
     return null;
@@ -955,8 +953,7 @@ router.get("/custom-sections/:key/stats", async (req, res) => {
 
 // کارت‌های داشبورد: بخش‌هایی که مدیر سامانه «نمایش در داشبورد» را برایشان روشن کرده
 router.get("/custom-dashboard", async (req, res) => {
-  const tenantId = currentTenantId();
-  const tenant = tenantId === null ? undefined : await getTenant(tenantId);
+  const tenant = await clinicTenant();
   if (!tenant) return void res.json([]);
   const user = await currentAccess(req);
   const monthStart = jalaliMonthStart();
@@ -1025,8 +1022,7 @@ router.get("/custom-sections/:key/export", async (req, res) => {
 
 // همهٔ رکوردهای بخش‌های دلخواهِ یک بیمار (برای پروندهٔ بیمار)؛ فقط بخش‌هایی که کاربر به آن دسترسی دارد
 router.get("/custom-records/by-patient/:patientId", async (req, res) => {
-  const tenantId = currentTenantId();
-  const tenant = tenantId === null ? undefined : await getTenant(tenantId);
+  const tenant = await clinicTenant();
   if (!tenant) return void res.json([]);
   const user = await currentAccess(req);
   if (!user) return void res.status(401).end();
@@ -1054,8 +1050,7 @@ export function sniffImage(buf: Buffer): "jpg" | "png" | "webp" | null {
 }
 
 async function mayUploadPhotos(req: Request): Promise<boolean> {
-  const tenantId = currentTenantId();
-  const tenant = tenantId === null ? undefined : await getTenant(tenantId);
+  const tenant = await clinicTenant();
   const user = await currentAccess(req);
   if (!tenant || !user) return false;
   const sections = await sectionsForTenant(tenant);
