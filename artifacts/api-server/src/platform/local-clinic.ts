@@ -44,22 +44,57 @@ export async function clinicTenant(): Promise<TenantRow | undefined> {
 type SectionsModule = typeof import("./sections");
 const sectionsModule = (): Promise<SectionsModule> => import("./sections");
 
-/** Definitions of the local clinic's own sections, for the backup file (offline only). */
+/**
+ * Section definitions for the backup file. Offline: the clinic's own sections. Online: every section
+ * this clinic sees (its own and those the platform gave it), so the offline app that pulls this
+ * clinic's data can show those records too.
+ */
 export async function exportLocalSections(): Promise<unknown[] | undefined> {
-  if (isMultiTenant()) return undefined;
-  const { listSections } = await sectionsModule();
-  return (await listSections()).filter((s) => s.ownerTenantId === LOCAL_TENANT_ID);
+  const { listSections, sectionsForTenant } = await sectionsModule();
+  if (!isMultiTenant()) return (await listSections()).filter((s) => s.ownerTenantId === LOCAL_TENANT_ID);
+  const tenant = await clinicTenant();
+  if (!tenant) return undefined;
+  return (await sectionsForTenant(tenant)).map(({ locked: _locked, ...s }) => s);
+}
+
+const validSectionRows = (list: unknown): Record<string, unknown>[] =>
+  Array.isArray(list)
+    ? list.filter(
+        (x): x is Record<string, unknown> =>
+          typeof x === "object" && x !== null && typeof (x as { key?: unknown }).key === "string" && /^[a-z0-9_-]{2,60}$/i.test(String((x as { key: string }).key)) &&
+          typeof (x as { name?: unknown }).name === "string" && Array.isArray((x as { fields?: unknown }).fields),
+      )
+    : [];
+
+/**
+ * Adds the sections of a merged file that this computer does not have yet (offline only).
+ * A section that is already here stays exactly as it is.
+ */
+export async function mergeLocalSections(list: unknown): Promise<number> {
+  if (isMultiTenant()) return 0;
+  const { listSections, saveSection } = await sectionsModule();
+  const have = new Set((await listSections()).map((s) => s.key));
+  let added = 0;
+  for (const s of validSectionRows(list)) {
+    if (have.has(String(s.key))) continue;
+    await saveSection({
+      ...(s as unknown as Parameters<SectionsModule["saveSection"]>[0]),
+      plans: null,
+      tenantIds: [LOCAL_TENANT_ID],
+      ownerTenantId: LOCAL_TENANT_ID,
+      active: s.active === undefined ? true : Boolean(s.active),
+    });
+    have.add(String(s.key));
+    added++;
+  }
+  return added;
 }
 
 /** Puts the backup's own sections back (offline only); those not in the file are removed. */
 export async function restoreLocalSections(list: unknown): Promise<number> {
   if (isMultiTenant() || !Array.isArray(list)) return 0;
   const { listSections, saveSection, deleteSection } = await sectionsModule();
-  const valid = list.filter(
-    (x): x is Record<string, unknown> =>
-      typeof x === "object" && x !== null && typeof (x as { key?: unknown }).key === "string" && /^[a-z0-9_-]{2,60}$/i.test(String((x as { key: string }).key)) &&
-      typeof (x as { name?: unknown }).name === "string" && Array.isArray((x as { fields?: unknown }).fields),
-  );
+  const valid = validSectionRows(list);
   const keep = new Set(valid.map((s) => String(s.key)));
   for (const s of await listSections()) if (s.ownerTenantId === LOCAL_TENANT_ID && !keep.has(s.key)) await deleteSection(s.key);
   for (const s of valid) {

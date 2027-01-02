@@ -41,6 +41,7 @@ const Sms = lazy(pageLoaders.sms);
 const Surveys = lazy(pageLoaders.surveys);
 const Loyalty = lazy(pageLoaders.loyalty);
 const Backup = lazy(pageLoaders.backup);
+const OnlineSync = lazy(pageLoaders.onlineSync);
 const Accounting = lazy(pageLoaders.accounting);
 const Users = lazy(pageLoaders.users);
 const Laser = lazy(pageLoaders.laser);
@@ -356,6 +357,11 @@ function Router() {
             <Route path="/backup">
               <Protected permission="backup">
                 <Backup />
+              </Protected>
+            </Route>
+            <Route path="/online-sync">
+              <Protected adminOnly>
+                <OnlineSync />
               </Protected>
             </Route>
             <Route path="/accounting">

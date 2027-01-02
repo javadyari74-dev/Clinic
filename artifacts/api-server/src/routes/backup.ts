@@ -1,6 +1,6 @@
 import { Router, type IRouter, type Request } from "express";
 import { eq, or, sql } from "drizzle-orm";
-import { restoreLocalSections } from "../platform/local-clinic";
+import { mergeLocalSections, restoreLocalSections } from "../platform/local-clinic";
 import {
   db,
   patientsTable,
@@ -452,7 +452,12 @@ router.get("/backup/logs", async (_req, res): Promise<void> => {
 router.post("/backup/merge", async (req, res): Promise<void> => {
   try {
     const result = await mergeRestore(req.body);
-    res.json({ ok: true, ...result });
+    // نسخهٔ تک‌مطبی: بخش‌های ویژهٔ فایل که این‌جا نیست (بخشی که هست دست نمی‌خورد)
+    const sectionsAdded = await mergeLocalSections(req.body?.data?.customSections).catch((err) => {
+      logger.warn({ err }, "merging the file's sections failed");
+      return 0;
+    });
+    res.json({ ok: true, ...result, sectionsAdded });
   } catch (err) {
     logger.warn({ err }, "merge restore failed");
     if (err instanceof MergeError) {

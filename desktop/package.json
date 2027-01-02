@@ -1,7 +1,7 @@
 {
   "name": "doctor-yari-clinic-desktop",
   "productName": "Doctor Yari Clinic",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Offline Windows app of Doctor Yari beauty clinic (server and database on this computer)",
   "author": "Doctor Yari Clinic",
   "license": "MIT",

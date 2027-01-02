@@ -21,6 +21,7 @@ export const pageLoaders = {
   surveys: () => import("@/pages/surveys"),
   loyalty: () => import("@/pages/loyalty"),
   backup: () => import("@/pages/backup"),
+  onlineSync: () => import("@/pages/online-sync"),
   accounting: () => import("@/pages/accounting"),
   users: () => import("@/pages/users"),
   clinicSections: () => import("@/pages/clinic-sections"),

@@ -1,5 +1,5 @@
 ; نصب‌کنندهٔ فارسی نسخهٔ آفلاین ویندوز (از release/win-unpacked ساخته می‌شود)
-; ساخت:  makensis -DVERSION=2.0.0 installer.nsi      (لینوکس یا ویندوز؛ wine لازم نیست)
+; ساخت:  makensis -DVERSION=2.1.0 installer.nsi      (لینوکس یا ویندوز؛ wine لازم نیست)
 ;
 ; اطلاعات مطب در پوشهٔ AppData کاربر است (نه پوشهٔ نصب)؛ نصب، به‌روزرسانی و حذف برنامه
 ; هیچ‌وقت به آن دست نمی‌زند.
@@ -8,7 +8,7 @@ SetCompressor /SOLID lzma
 !include "MUI2.nsh"
 
 !ifndef VERSION
-  !define VERSION "2.0.0"
+  !define VERSION "2.1.0"
 !endif
 !define APPNAME "مطب زیبایی دکتر یاری"
 !define EXE "Doctor Yari Clinic.exe"

@@ -22,6 +22,7 @@ import dashboardRouter from "./dashboard";
 import activityRouter from "./activity";
 import reportsRouter from "./reports";
 import backupRouter, { internalBackupRouter } from "./backup";
+import onlineSyncRouter from "../platform/online-sync";
 import accountingRouter from "./accounting";
 import laserRouter from "./laser";
 import smsRouter from "./sms";
@@ -80,6 +81,7 @@ export const routeAccessRules: Rule[] = [
   // ── پشتیبان‌گیری ──
   // عملیات مخرب و هر چیزی که هش رمز کاربران را بیرون می‌دهد یا مقصد فایل‌ها را عوض می‌کند فقط برای مدیر
   { pattern: "/reset", check: requireAdmin },
+  { pattern: "/online-sync", check: requireAdmin },
   { pattern: "/backup/restore", check: requireAdmin },
   { pattern: "/backup/merge", check: requireAdmin },
   { pattern: "/backup/download", check: requireAdmin },
@@ -225,6 +227,8 @@ router.use(purchasesRouter);
 // نسخهٔ آنلاین: بخش‌های دلخواهی که مدیر سامانه ساخته (دسترسی هر بخش داخل خود مسیرها بررسی می‌شود)
 // (نسخهٔ تک‌مطبی هم همه را دارد، جز رزرو آنلاین که سایت عمومی لازم دارد)
 router.use(sectionRouter);
+// نسخهٔ آفلاین: «دریافت از نسخهٔ آنلاین» (فقط افزودن اطلاعات سایت به این کامپیوتر)
+if (!isMultiTenant()) router.use(onlineSyncRouter);
 router.use(packageRouter);
 if (isMultiTenant()) router.use(clinicBookingRouter);
 router.use(payrollRouter);

@@ -31,7 +31,7 @@ import {
   Lock,
   Crown,
   X,
-  Megaphone, Blocks, Package, CalendarCheck2, UserRoundPlus, Send, Clock3, GraduationCap } from "lucide-react";
+  Megaphone, Blocks, Package, CalendarCheck2, UserRoundPlus, Send, Clock3, GraduationCap, CloudDownload } from "lucide-react";
 import { TourProvider, useTour } from "./app-tour";
 import { useQuery } from "@tanstack/react-query";
 import { customFetch } from "@workspace/api-client-react";
@@ -44,7 +44,7 @@ import { useState, useEffect } from "react";
 import { GlobalSearch } from "./global-search";
 import { useAuth, type Permission, type AuthUser } from "@/hooks/use-auth";
 import { prefetchRoute } from "@/lib/page-loaders";
-import { PERMISSION_FEATURE, useClinic, useClinicName, useCustomSections, useFeatureLock, useIsOnline } from "@/hooks/use-platform";
+import { PERMISSION_FEATURE, useClinic, useClinicName, useCustomSections, useFeatureLock, useIsOnline, usePlatformInfo } from "@/hooks/use-platform";
 import { sectionHref, sectionIcon } from "@/lib/custom-sections";
 
 export type NavGroup = "daily" | "custom" | "finance" | "services" | "clients" | "admin";
@@ -59,6 +59,8 @@ export interface NavItem {
   adminOnly?: boolean;
   /** Only in the online (multi-clinic) version */
   onlineOnly?: boolean;
+  /** Only in the offline (desktop) version */
+  offlineOnly?: boolean;
   /** Key in the admin's menu layout (href for built-in items, cs:<key> for custom sections) */
   menuKey?: string;
   /** Custom section locked by the clinic's plan */
@@ -110,6 +112,7 @@ export const navItems: NavItem[] = [
   { href: "/staff", label: "کارمندان", icon: UserCircle, group: "admin", permission: "staff" },
   { href: "/attendance", label: "حضور و غیاب و حقوق", icon: Clock3, group: "admin", permission: "staff", feature: "payroll" },
   { href: "/backup", label: "پشتیبان‌گیری", icon: Database, group: "admin", permission: "backup" },
+  { href: "/online-sync", label: "دریافت از نسخهٔ آنلاین", icon: CloudDownload, group: "admin", adminOnly: true, offlineOnly: true },
   { href: "/users", label: "مدیریت کاربران", icon: UserCog, group: "admin", adminOnly: true },
   { href: "/my-sections", label: "ساخت بخش ویژه", icon: Blocks, group: "admin", adminOnly: true, feature: "section_builder" },
   { href: "/subscription", label: "اشتراک و حساب مطب", icon: Crown, group: "admin", adminOnly: true, onlineOnly: true },
@@ -267,6 +270,7 @@ export function Layout({ children }: { children: ReactNode }) {
   }, [location]);
 
   const online = useIsOnline();
+  const platformInfo = usePlatformInfo();
   const clinicName = useClinicName();
   const isLocked = useFeatureLock();
   const clinic = useClinic();
@@ -285,7 +289,7 @@ export function Layout({ children }: { children: ReactNode }) {
   // چیدمان منوی مدیر سامانه: پنهان، تغییر نام و ترتیب (داخل هر بخش منو)
   const orderIndex = new Map((menu?.order ?? []).map((k, i) => [k, i]));
   const visibleItems = [...navItems, ...customItems]
-    .filter((item) => (online || !item.onlineOnly) && canAccessNavItem(item, user?.role, hasPermission))
+    .filter((item) => (online || !item.onlineOnly) && (!item.offlineOnly || platformInfo.data?.multiTenant === false) && canAccessNavItem(item, user?.role, hasPermission))
     .filter((item) => !menu?.hidden.includes(item.menuKey ?? item.href))
     .map((item, i) => ({ item, i }))
     .sort((a, b) => {

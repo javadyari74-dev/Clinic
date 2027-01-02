@@ -89,6 +89,8 @@ const DEVICE_LOCAL_SETTING_KEYS = new Set<string>([
   BACKUP_MIRROR_DIR_KEY,
   LAST_AUTO_BACKUP_KEY,
   "loyalty_daily_last_run",
+  // نشانی سایت و نام کاربری «دریافت از نسخهٔ آنلاین» (مخصوص همین کامپیوتر)
+  "online_sync",
 ]);
 
 export function isDeviceLocalSettingKey(key: string): boolean {
@@ -584,6 +586,9 @@ const RECORD_KEYS = [
   "purchases",
   "purchaseProducts",
   "customRecords",
+  "packages",
+  "patientPackages",
+  "leads",
 ] as const;
 
 // بخش‌های لیزر از نسخهٔ ۵ uuid دارند؛ در فایل‌های قدیمی‌تر ردیف‌ها uuid ندارند
@@ -596,16 +601,6 @@ const LASER_KEYS = ["laserClients", "laserServices", "laserAppointments", "laser
 // بازیابی کامل (restore) این بخش‌ها را پوشش می‌دهد.
 const MERGE_IGNORED_KEYS = [
   "smsLog",
-  // بخش‌های نسخهٔ ۱۰ (پکیج، حقوق، مشتریان بالقوه، کمپین) فقط در بازیابی کامل برمی‌گردند
-  "packages",
-  "patientPackages",
-  "packageUses",
-  "staffAttendance",
-  "staffPay",
-  "staffAdvances",
-  "payrollPayments",
-  "leads",
-  "smsCampaigns",
   // اعضای باشگاه uuid ندارند؛ پس از ادغام، عضویت از روی پرداخت‌ها خودکار ساخته می‌شود
   "loyaltyMembers",
   "laserSettings",
@@ -808,6 +803,55 @@ async function mergeTable(
   }
 
   return { count, idMap, inserted, missingUuid, unresolved };
+}
+
+// جدول‌های بی‌uuid (جلسهٔ مصرف پکیج، حضور و غیاب، حقوق، مساعده، کمپین): matchBy ستون‌هایی است که
+// یک رکورد را مشخص می‌کنند؛ اگر این‌جا رکوردی با همان مقادیر هست، دست نمی‌خورد و درج نمی‌شود.
+async function mergeRowsWithoutUuid(
+  tx: any,
+  table: any,
+  rows: unknown,
+  remap: (row: Row) => Row | null,
+  matchBy?: string[],
+  idCol = "id",
+): Promise<{ count: MergeCount; idMap: IdMap }> {
+  const count: MergeCount = { added: 0, skipped: 0 };
+  const idMap: IdMap = new Map();
+  if (!Array.isArray(rows)) return { count, idMap };
+  const key = (r: Row) => JSON.stringify(matchBy!.map((k) => r[k] ?? null));
+  const seen = new Map<string, number>();
+  if (matchBy) {
+    const sel: Record<string, any> = { __id: table[idCol] };
+    for (const k of matchBy) sel[k] = table[k];
+    for (const e of (await tx.select(sel).from(table)) as Row[]) seen.set(key(e), e.__id as number);
+  }
+  for (const row of rows as Row[]) {
+    if (!row || typeof row !== "object") {
+      count.skipped++;
+      continue;
+    }
+    const oldId = row[idCol] as number | undefined;
+    const { id: _oldId, ...rest } = row;
+    const values = remap(coerceDateColumns(table, rest));
+    if (values === null) {
+      count.skipped++;
+      continue;
+    }
+    if (matchBy) {
+      const same = seen.get(key(values));
+      if (same !== undefined) {
+        if (oldId != null) idMap.set(oldId, same);
+        count.skipped++;
+        continue;
+      }
+    }
+    const res = await tx.insert(table).values(values).returning({ v: table[idCol] });
+    const newId = res[0].v as number;
+    if (matchBy) seen.set(key(values), newId);
+    if (oldId != null) idMap.set(oldId, newId);
+    count.added++;
+  }
+  return { count, idMap };
 }
 
 // پترن‌های پیامک uuid ندارند؛ تکراری بودن بر اساس کد پترن (bodyId) تشخیص داده می‌شود.
@@ -1142,6 +1186,70 @@ export async function mergeRestore(
       }),
     );
     rep.loyaltyTransactions = loyaltyTransactions.count;
+
+    // ── بخش‌های نسخهٔ ۱۰ (پکیج، حقوق، مشتریان بالقوه، کمپین) — مثل بقیه فقط افزودن:
+    // رکوردی که این‌جا هست (همان uuid، یا همان کارمند+روز/ماه) دست نمی‌خورد ──
+    const ref = (map: IdMap, v: unknown): number | null | undefined =>
+      v == null ? null : map.get(Number(v)); // undefined: رکورد والد در ادغام نیامده
+    const packages = await mergeTable(tx, packagesTable, d.packages, (row) => {
+      const serviceId = ref(maps.services, row.serviceId);
+      return serviceId == null ? null : { ...row, serviceId };
+    });
+    rep.packages = packages.count;
+    const patientPackages = await mergeTable(tx, patientPackagesTable, d.patientPackages, (row) => {
+      const patientId = ref(maps.patients, row.patientId);
+      const serviceId = ref(maps.services, row.serviceId);
+      if (patientId == null || serviceId == null) return null;
+      return {
+        ...row,
+        patientId,
+        serviceId,
+        packageId: ref(packages.idMap, row.packageId) ?? null,
+        appointmentId: ref(maps.appointments, row.appointmentId) ?? null,
+        paymentId: ref(maps.payments, row.paymentId) ?? null,
+      };
+    });
+    rep.patientPackages = patientPackages.count;
+    // جلسه‌های مصرف‌شده uuid ندارند: فقط برای پکیج‌هایی که همین حالا اضافه شدند (پکیجی که
+    // این‌جا بود، همان‌طور که هست می‌ماند)
+    const newPackages = new Map(patientPackages.inserted.map(({ newId, row }) => [Number(row.id), newId]));
+    rep.packageUses = (await mergeRowsWithoutUuid(tx, packageUsesTable, d.packageUses, (row) => {
+      const patientPackageId = newPackages.get(Number(row.patientPackageId));
+      if (patientPackageId === undefined) return null;
+      return { ...row, patientPackageId, appointmentId: ref(maps.appointments, row.appointmentId) ?? null };
+    })).count;
+
+    const withStaff = (row: Row): Row | null => {
+      const staffId = ref(maps.staff, row.staffId);
+      return staffId == null ? null : { ...row, staffId };
+    };
+    rep.staffAttendance = (await mergeRowsWithoutUuid(tx, staffAttendanceTable, d.staffAttendance, withStaff, ["staffId", "date"])).count;
+    rep.staffPay = (await mergeRowsWithoutUuid(tx, staffPayTable, d.staffPay, withStaff, ["staffId"], "staffId")).count;
+    const payroll = await mergeRowsWithoutUuid(tx, payrollPaymentsTable, d.payrollPayments, (row) => {
+      const r = withStaff(row);
+      return r && { ...r, expenseId: ref(expenses.idMap, row.expenseId) ?? null };
+    }, ["staffId", "month"]);
+    rep.payrollPayments = payroll.count;
+    rep.staffAdvances = (await mergeRowsWithoutUuid(tx, staffAdvancesTable, d.staffAdvances, (row) => {
+      const r = withStaff(row);
+      return r && {
+        ...r,
+        payrollId: ref(payroll.idMap, row.payrollId) ?? null,
+        expenseId: ref(expenses.idMap, row.expenseId) ?? null,
+      };
+    }, ["staffId", "date", "amount", "createdAt"])).count;
+
+    const leads = await mergeTable(tx, leadsTable, d.leads, (row) => ({
+      ...row,
+      patientId: ref(maps.patients, row.patientId) ?? null,
+      assigneeId: ref(maps.staff, row.assigneeId) ?? null,
+    }));
+    rep.leads = leads.count;
+    rep.smsCampaigns = (await mergeRowsWithoutUuid(tx, smsCampaignsTable, d.smsCampaigns, (row) => ({
+      ...row,
+      // کمپینی که آن‌جا وسط ارسال بود این‌جا ارسال نمی‌شود (و جلوی کمپین تازه را نمی‌گیرد)
+      status: row.status === "sending" ? "done" : row.status,
+    }), ["title", "createdAt"])).count;
 
     rep.users = await mergeUsers(tx, d.users, maps);
 
