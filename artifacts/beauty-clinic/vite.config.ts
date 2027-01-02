@@ -19,6 +19,8 @@ if (Number.isNaN(port) || port <= 0) {
 }
 
 const basePath = process.env.BASE_PATH;
+// pnpm run build:ssr
+const isSsr = process.argv.includes("--ssr");
 
 if (!basePath) {
   throw new Error(
@@ -28,6 +30,10 @@ if (!basePath) {
 
 export default defineConfig({
   base: basePath,
+  // زمان ساخت نسخه؛ در پایین منو نمایش داده می‌شود تا معلوم باشد کدام نسخه اجرا شده
+  define: {
+    __BUILD_TIME__: JSON.stringify(Date.now()),
+  },
   plugins: [
     react(),
     tailwindcss(),
@@ -54,12 +60,15 @@ export default defineConfig({
     dedupe: ["react", "react-dom"],
   },
   root: path.resolve(import.meta.dirname),
+  // رندر سمت سرور صفحه‌های عمومی (build:ssr): همه‌چیز در یک فایل، بدون نیاز به node_modules روی سرور
+  ssr: { noExternal: true },
   build: {
     outDir: path.resolve(import.meta.dirname, "dist/public"),
     emptyOutDir: true,
+    copyPublicDir: !isSsr,
     rollupOptions: {
       output: {
-        manualChunks(id) {
+        manualChunks: isSsr ? undefined : (id) => {
           if (!id.includes("node_modules")) {
             return undefined;
           }

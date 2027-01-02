@@ -237,6 +237,9 @@ importers:
 
   artifacts/beauty-clinic:
     dependencies:
+      '@fontsource-variable/vazirmatn':
+        specifier: 6.0.2
+        version: 6.0.2
       react-date-object:
         specifier: ^2.1.9
         version: 2.1.9
@@ -838,6 +841,9 @@ packages:
 
   '@floating-ui/utils@0.2.11':
     resolution: {integrity: sha512-RiB/yIh78pcIxl6lLMG0CgBXAZ2Y0eVHqMPYugu+9U0AeT6YBeiJpf7lbdJNIugFP5SIjwNRgo4DhR1Qxi26Gg==}
+
+  '@fontsource-variable/vazirmatn@6.0.2':
+    resolution: {integrity: sha512-pK+0GQm7JwgTvaSZr66r96gPh4kr34vSBoE73Yh0w03VVKeIJnBWaEaLiphGL/tRt2/UaXlsq1z+CraEuBxlIA==}
 
   '@gerrit0/mini-shiki@3.23.0':
     resolution: {integrity: sha512-bEMORlG0cqdjVyCEuU0cDQbORWX+kYCeo0kV1lbxF5bt4r7SID2l9bqsxJEM0zndaxpOUT7riCyIVEuqq/Ynxg==}
@@ -4546,6 +4552,8 @@ snapshots:
       react-dom: 19.1.0(react@19.1.0)
 
   '@floating-ui/utils@0.2.11': {}
+
+  '@fontsource-variable/vazirmatn@6.0.2': {}
 
   '@gerrit0/mini-shiki@3.23.0':
     dependencies:

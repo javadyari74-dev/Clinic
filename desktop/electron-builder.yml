@@ -21,18 +21,27 @@ files:
   - package.json
   - dist/**
 
+# آیکون و مشخصات exe را build/after-pack.cjs می‌گذارد (بدون wine/rcedit، روی لینوکس و ویندوز)
+afterPack: build/after-pack.cjs
+
 win:
+  icon: build/icon.ico
+  signAndEditExecutable: false
   target:
     - nsis
   artifactName: DoctorYariClinic-Setup-${version}.${ext}
 
 nsis:
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: مطب زیبایی دکتر یاری
+  # The NSIS bundled with electron-builder has no complete "Persian" language file
+  # (it is named Farsi and lacks strings), so fa_IR makes the build fail on every
+  # platform. The setup wizard is English; the app itself and its shortcut are Persian.
   installerLanguages:
-    - fa_IR
     - en_US

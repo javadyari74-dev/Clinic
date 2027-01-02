@@ -32,6 +32,8 @@ vi.mock("@workspace/db", () => ({
     }),
   },
   clientErrorsTable: {},
+  isMultiTenant: () => false,
+  currentTenantId: () => null,
 }));
 
 const RECORDED_MESSAGE = "Frontend error boundary report";

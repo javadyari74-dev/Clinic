@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Online app (Bazaar / Myket): name and texts for every clinic, not one clinic. -->
+<resources>
+    <string name="app_name">مدیریت مطب زیبایی</string>
+    <string name="starting">در حال اتصال…</string>
+    <string name="print_job">رسید مطب</string>
+    <string name="download_folder" translatable="false">ClinicApp</string>
+</resources>

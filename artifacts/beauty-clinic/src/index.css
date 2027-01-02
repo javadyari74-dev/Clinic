@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @plugin "@tailwindcss/typography";
+@import "./styles/dark-tints.css";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -104,23 +105,23 @@
   --elevate-2: rgba(0,0,0, .08);
 
   /* Clean, light neutral background */
-  --background: 0 0% 98%;
+  --background: 340 33% 98%; /* #fbf7f8 */
   --foreground: 0 0% 10%;
 
-  --border: 0 0% 90%;
-  --input: 0 0% 88%;
+  --border: 340 30% 92%;
+  --input: 340 22% 88%;
   --ring: 335 77% 42%; /* rose-700 / #be185d */
 
   --card: 0 0% 100%;
   --card-foreground: 0 0% 10%;
-  --card-border: 0 0% 92%;
+  --card-border: 340 40% 94%;
 
   --sidebar: 0 63% 30%; /* dark wine #7f1d1d */
   --sidebar-foreground: 0 0% 100%;
   --sidebar-border: 0 63% 25%;
   --sidebar-primary: 335 77% 42%; /* #be185d */
   --sidebar-primary-foreground: 0 0% 100%;
-  --sidebar-accent: 0 63% 38%;
+  --sidebar-accent: 0 55% 36%;
   --sidebar-accent-foreground: 0 0% 100%;
   --sidebar-ring: 335 77% 42%;
 
@@ -131,14 +132,14 @@
   --primary: 335 77% 42%; /* #be185d */
   --primary-foreground: 0 0% 100%;
 
-  --secondary: 0 0% 93%;
-  --secondary-foreground: 0 0% 20%;
+  --secondary: 330 60% 96%;
+  --secondary-foreground: 0 63% 30%;
 
-  --muted: 0 0% 96%;
-  --muted-foreground: 0 0% 45%;
+  --muted: 330 45% 97%;
+  --muted-foreground: 345 12% 45%;
 
-  --accent: 0 0% 93%;
-  --accent-foreground: 0 0% 10%;
+  --accent: 330 60% 96%;
+  --accent-foreground: 0 63% 30%;
 
   --destructive: 0 84% 60%;
   --destructive-foreground: 0 0% 100%;
@@ -152,14 +153,14 @@
   --app-font-sans: 'Vazirmatn', sans-serif;
   --app-font-serif: 'Vazirmatn', serif;
   --app-font-mono: Menlo, monospace;
-  --radius: .5rem; 
+  --radius: 1rem; 
   --shadow-2xs: 0px 2px 0px 0px hsl(0 0% 0% / 0.02);
   --shadow-xs: 0px 2px 0px 0px hsl(0 0% 0% / 0.04);
-  --shadow-sm: 0px 2px 0px 0px hsl(0 0% 0% / 0.02), 0px 1px 2px -1px hsl(0 0% 0% / 0.04);
-  --shadow: 0px 2px 0px 0px hsl(0 0% 0% / 0.02), 0px 1px 2px -1px hsl(0 0% 0% / 0.04);
-  --shadow-md: 0px 2px 0px 0px hsl(0 0% 0% / 0.02), 0px 2px 4px -1px hsl(0 0% 0% / 0.04);
-  --shadow-lg: 0px 2px 0px 0px hsl(0 0% 0% / 0.02), 0px 4px 6px -1px hsl(0 0% 0% / 0.04);
-  --shadow-xl: 0px 2px 0px 0px hsl(0 0% 0% / 0.02), 0px 8px 10px -1px hsl(0 0% 0% / 0.04);
+  --shadow-sm: 0 2px 10px -4px hsl(0 63% 30% / 0.10);
+  --shadow: 0 6px 24px -10px hsl(0 63% 30% / 0.18);
+  --shadow-md: 0 8px 28px -10px hsl(0 63% 30% / 0.22);
+  --shadow-lg: 0 14px 40px -14px hsl(0 63% 30% / 0.28);
+  --shadow-xl: 0 20px 50px -16px hsl(0 63% 30% / 0.32);
   --shadow-2xl: 0px 2px 0px 0px hsl(0 0% 0% / 0.04);
   --tracking-normal: 0em;
   --spacing: 0.25rem;
@@ -182,43 +183,44 @@
   --elevate-1: rgba(255,255,255, .04);
   --elevate-2: rgba(255,255,255, .09);
 
-  --background: 0 0% 8%;
-  --foreground: 0 0% 95%;
+  /* تیره با ته‌رنگ شرابی مطب */
+  --background: 340 22% 7%;   /* #160d10 */
+  --foreground: 340 10% 94%;
 
-  --border: 0 0% 18%;
-  --input: 0 0% 20%;
-  --ring: 335 77% 42%;
+  --border: 340 14% 19%;
+  --input: 340 14% 23%;
+  --ring: 335 80% 58%;
 
-  --card: 0 0% 12%;
-  --card-foreground: 0 0% 95%;
-  --card-border: 0 0% 18%;
+  --card: 340 18% 11%;
+  --card-foreground: 340 10% 94%;
+  --card-border: 340 14% 18%;
 
-  --sidebar: 0 63% 20%;
+  --sidebar: 0 50% 14%;
   --sidebar-foreground: 0 0% 100%;
-  --sidebar-border: 0 63% 15%;
-  --sidebar-primary: 335 77% 42%;
+  --sidebar-border: 0 50% 11%;
+  --sidebar-primary: 335 77% 48%;
   --sidebar-primary-foreground: 0 0% 100%;
-  --sidebar-accent: 0 63% 28%;
+  --sidebar-accent: 0 45% 22%;
   --sidebar-accent-foreground: 0 0% 100%;
-  --sidebar-ring: 335 77% 42%;
+  --sidebar-ring: 335 77% 48%;
 
-  --popover: 0 0% 12%;
-  --popover-foreground: 0 0% 95%;
-  --popover-border: 0 0% 18%;
+  --popover: 340 18% 12%;
+  --popover-foreground: 340 10% 94%;
+  --popover-border: 340 14% 22%;
 
-  --primary: 335 77% 42%;
+  --primary: 335 74% 50%;
   --primary-foreground: 0 0% 100%;
 
-  --secondary: 0 0% 18%;
-  --secondary-foreground: 0 0% 95%;
+  --secondary: 340 16% 18%;
+  --secondary-foreground: 340 30% 90%;
 
-  --muted: 0 0% 15%;
-  --muted-foreground: 0 0% 65%;
+  --muted: 340 15% 15%;
+  --muted-foreground: 340 8% 66%;
 
-  --accent: 0 0% 18%;
-  --accent-foreground: 0 0% 95%;
+  --accent: 340 18% 19%;
+  --accent-foreground: 340 30% 92%;
 
-  --destructive: 0 84% 60%;
+  --destructive: 0 72% 55%;
   --destructive-foreground: 0 0% 100%;
 
   --chart-1: 335 77% 42%;
@@ -372,4 +374,12 @@
 }
 .rmdp-panel-body li {
   font-family: "Vazirmatn", sans-serif !important;
+}
+.rmdp-range {
+  background-color: #be185d !important;
+  box-shadow: none !important;
+}
+.rmdp-range-hover {
+  background-color: #fce7f3 !important;
+  color: #9d174d !important;
 }

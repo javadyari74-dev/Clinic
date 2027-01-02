@@ -1,3 +1,6 @@
+import { PageHeader } from "@/components/page-header";
+import { usePlatformInfo } from "@/hooks/use-platform";
+import { UserCog } from "lucide-react";
 import { useState } from "react";
 import { useAuth, Permission } from "@/hooks/use-auth";
 import { Button } from "@/components/ui/button";
@@ -10,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
+import { useCustomSections } from "@/hooks/use-platform";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Plus, Pencil, Trash2, ShieldCheck, User, Zap } from "lucide-react";
 import { ConfirmDeleteDialog } from "@/components/confirm-delete-dialog";
@@ -27,6 +31,7 @@ const ALL_PERMISSIONS: { key: Permission; label: string }[] = [
   { key: "commissions", label: "کمیسیون" },
   { key: "discounts", label: "تخفیفات" },
   { key: "inventory", label: "انبار" },
+  { key: "purchases", label: "خریدها" },
   { key: "accounting", label: "حسابداری" },
   { key: "reports", label: "گزارشات" },
   { key: "reminders", label: "یادآوری‌ها" },
@@ -34,6 +39,28 @@ const ALL_PERMISSIONS: { key: Permission; label: string }[] = [
   { key: "surveys", label: "نظرسنجی‌ها" },
   { key: "loyalty", label: "باشگاه مشتریان" },
   { key: "backup", label: "پشتیبان‌گیری" },
+];
+
+/** Ready-made access for common jobs; the boxes stay editable after picking one. */
+const ROLE_TEMPLATES: { key: string; label: string; hint: string; permissions: Permission[] }[] = [
+  {
+    key: "secretary",
+    label: "منشی",
+    hint: "پذیرش، نوبت‌دهی، صندوق و پیامک؛ بدون حسابداری، گزارش مالی، انبار و پشتیبان",
+    permissions: ["dashboard", "patients", "appointments", "payments", "reminders", "sms", "discounts", "loyalty", "surveys"],
+  },
+  {
+    key: "doctor",
+    label: "پزشک",
+    hint: "پرونده و نوبت مراجعین، خدمات و لیزر؛ بدون هیچ مبلغ مالی (داشبورد درآمد، صندوق، گزارش‌ها، حسابداری)",
+    permissions: ["patients", "appointments", "services", "laser", "reminders", "surveys"],
+  },
+  {
+    key: "accountant",
+    label: "حسابدار",
+    hint: "صندوق، حسابداری، گزارش‌ها، کمیسیون، خرید و انبار",
+    permissions: ["dashboard", "payments", "accounting", "reports", "commissions", "purchases", "inventory"],
+  },
 ];
 
 interface UserRecord {
@@ -53,12 +80,21 @@ interface UserFormData {
   isActive: boolean;
 }
 
+/** Throw an Error carrying the server's Persian message (or a fallback). */
+async function throwServerError(res: Response, fallback: string): Promise<never> {
+  const body = await res.json().catch(() => null);
+  const msg = body?.message || body?.error;
+  throw new Error(typeof msg === "string" && msg.trim() ? msg : fallback);
+}
+
 function getToken() {
   return localStorage.getItem("clinic_auth_token");
 }
 
+const API_BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
+
 function authFetch(url: string, options?: RequestInit) {
-  return fetch(url, {
+  return fetch(`${API_BASE}${url}`, {
     ...options,
     headers: {
       "Content-Type": "application/json",
@@ -82,6 +118,7 @@ function UserFormDialog({
   isLoading: boolean;
 }) {
   const [username, setUsername] = useState(initial?.username ?? "");
+  const online = Boolean(usePlatformInfo().data?.multiTenant);
   const [password, setPassword] = useState("");
   const [role, setRole] = useState<"admin" | "staff" | "laser_operator">(initial?.role ?? "staff");
   const [permissions, setPermissions] = useState<Permission[]>(initial?.permissions ?? []);
@@ -91,7 +128,10 @@ function UserFormDialog({
     setPermissions(prev => prev.includes(p) ? prev.filter(x => x !== p) : [...prev, p]);
   }
 
-  function selectAll() { setPermissions(ALL_PERMISSIONS.map(p => p.key)); }
+  // بخش‌های ویژهٔ نسخهٔ آنلاین (دسترسی cs:<کلید بخش>)
+  const customSections = useCustomSections();
+  const sectionPerms = (customSections.data ?? []).map((s) => ({ key: `cs:${s.key}` as Permission, label: s.name }));
+  function selectAll() { setPermissions([...ALL_PERMISSIONS, ...sectionPerms].map(p => p.key)); }
   function clearAll() { setPermissions([]); }
 
   function handleSubmit() {
@@ -108,7 +148,8 @@ function UserFormDialog({
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
               <Label>نام کاربری</Label>
-              <Input value={username} onChange={e => setUsername(e.target.value)} placeholder="username" />
+              <Input value={username} onChange={e => setUsername(e.target.value)} placeholder={online ? "مثلاً منشی یا دکتر رضایی" : "username"} />
+              {online && <p className="text-[11px] text-muted-foreground">این نام در صفحهٔ ورود، در فهرست افراد مطب نشان داده می‌شود؛ هر کس روی نام خودش می‌زند و فقط رمزش را می‌نویسد.</p>}
             </div>
             <div className="space-y-1">
               <Label>{initial ? "رمز جدید (اختیاری)" : "رمز عبور"}</Label>
@@ -152,8 +193,25 @@ function UserFormDialog({
                   <button type="button" onClick={clearAll} className="text-xs text-muted-foreground hover:underline">هیچکدام</button>
                 </div>
               </div>
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-xs text-muted-foreground">قالب آماده:</span>
+                  {ROLE_TEMPLATES.map((t) => {
+                    const on = t.permissions.length === permissions.length && t.permissions.every((p) => permissions.includes(p));
+                    return (
+                      <Button key={t.key} type="button" size="sm" variant={on ? "default" : "outline"} className="h-7 px-3" onClick={() => setPermissions(t.permissions)}>
+                        {t.label}
+                      </Button>
+                    );
+                  })}
+                </div>
+                {(() => {
+                  const t = ROLE_TEMPLATES.find((x) => x.permissions.length === permissions.length && x.permissions.every((p) => permissions.includes(p)));
+                  return t ? <p className="text-[11px] text-muted-foreground">{t.label}: {t.hint}. هر تیک را می‌توانید کم یا زیاد کنید.</p> : null;
+                })()}
+              </div>
               <div className="grid grid-cols-2 gap-2 border rounded-md p-3 bg-muted/30">
-                {ALL_PERMISSIONS.map(({ key, label }) => (
+                {[...ALL_PERMISSIONS, ...sectionPerms].map(({ key, label }) => (
                   <div key={key} className="flex items-center gap-2">
                     <Checkbox
                       id={`perm-${key}`}
@@ -204,7 +262,7 @@ function LaserCommissionCard() {
         method: "PUT",
         body: JSON.stringify({ commissionRate: rate }),
       });
-      if (!res.ok) { const e = await res.json(); throw new Error(e.message); }
+      if (!res.ok) await throwServerError(res, "ذخیره نرخ کمیسیون ناموفق بود");
       return res.json();
     },
     onSuccess: () => {
@@ -301,7 +359,7 @@ export default function Users() {
   const createMutation = useMutation({
     mutationFn: async (data: UserFormData) => {
       const res = await authFetch("/api/users", { method: "POST", body: JSON.stringify(data) });
-      if (!res.ok) { const e = await res.json(); throw new Error(e.message); }
+      if (!res.ok) await throwServerError(res, "ایجاد کاربر ناموفق بود");
       return res.json();
     },
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["users"] }); setFormOpen(false); toast({ title: "کاربر ایجاد شد" }); },
@@ -311,7 +369,7 @@ export default function Users() {
   const updateMutation = useMutation({
     mutationFn: async ({ id, data }: { id: number; data: UserFormData }) => {
       const res = await authFetch(`/api/users/${id}`, { method: "PUT", body: JSON.stringify(data) });
-      if (!res.ok) { const e = await res.json(); throw new Error(e.message); }
+      if (!res.ok) await throwServerError(res, "ویرایش کاربر ناموفق بود");
       return res.json();
     },
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["users"] }); setFormOpen(false); setEditUser(undefined); toast({ title: "کاربر ویرایش شد" }); },
@@ -321,7 +379,7 @@ export default function Users() {
   const deleteMutation = useMutation({
     mutationFn: async (id: number) => {
       const res = await authFetch(`/api/users/${id}`, { method: "DELETE" });
-      if (!res.ok && res.status !== 204) { const e = await res.json(); throw new Error(e.message); }
+      if (!res.ok && res.status !== 204) await throwServerError(res, "حذف کاربر ناموفق بود");
     },
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["users"] }); setDeleteId(null); toast({ title: "کاربر حذف شد" }); },
     onError: (e: Error) => toast({ title: e.message, variant: "destructive" }),
@@ -341,16 +399,17 @@ export default function Users() {
 
   return (
     <div className="space-y-6" dir="rtl">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold">مدیریت کاربران</h1>
-          <p className="text-muted-foreground text-sm mt-1">ساخت و مدیریت حساب‌های کاربری سیستم</p>
-        </div>
-        <Button onClick={() => { setEditUser(undefined); setFormOpen(true); }}>
+      <PageHeader
+        icon={<UserCog />}
+        title="مدیریت کاربران"
+        description="ساخت و مدیریت حساب‌های کاربری سیستم"
+        actions={<>
+          <Button onClick={() => { setEditUser(undefined); setFormOpen(true); }}>
           <Plus className="h-4 w-4 ml-2" />
           کاربر جدید
-        </Button>
-      </div>
+          </Button>
+        </>}
+      />
 
       {isError && <ErrorNotice onRetry={() => refetch()} />}
 

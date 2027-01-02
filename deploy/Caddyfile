@@ -1,0 +1,7 @@
+# Extra sites written by deploy/set-domain.sh (e.g. www → main domain redirect)
+import /etc/caddy/sites/*.caddy
+
+{$DOMAIN} {
+	encode gzip
+	reverse_proxy app:8080
+}

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+: patient data never goes to cloud backup; moving to a new
+     phone with Android's device-to-device transfer carries it over. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="root" />
+        <exclude domain="file" />
+        <exclude domain="database" />
+        <exclude domain="sharedpref" />
+        <exclude domain="external" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="file" path="clinic-data/" />
+        <include domain="sharedpref" path="." />
+    </device-transfer>
+</data-extraction-rules>
